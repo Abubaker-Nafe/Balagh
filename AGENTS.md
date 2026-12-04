@@ -1,0 +1,26 @@
+# Balagh repository instructions
+
+## Start or resume implementation
+
+1. Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md), [ROADMAP.md](ROADMAP.md), [PROGRESS.md](PROGRESS.md), and [HANDOFF.md](HANDOFF.md). The roadmap defines the work and required checks. Progress records what has been verified. Handoff identifies the next action.
+2. In a Git checkout, run `git status --short --branch` and inspect the latest commit if there is one. Check that the recorded handoff matches the current branch, files, and test state. Preserve existing work. If the code and notes differ, inspect the relevant changes and record the actual state before continuing.
+3. Use the phase and task requested by the user. For a general resume request, pick up the next unfinished task in the earliest unverified phase. State the task and the checks you expect to run.
+
+## Build and verify one phase at a time
+
+- Implement the current phase in the order in the roadmap. Keep changes related to its deliverable. Start a later phase only after the preceding required checks pass and the later phase is within the requested scope.
+- Add the checks specified for the feature as part of its implementation. Use deterministic fixtures and fake providers for routine automated tests. Run live provider and Telegram checks where the roadmap calls for them.
+- Before marking a phase **Verified**, run its required automated checks, the existing regression suite, and any required manual check. Record the command or scenario, the environment, the observed outcome, and a reference to evidence if available.
+- If a required check fails, investigate and rerun it after the fix. If it cannot run, record that it was skipped or blocked and why. Keep the phase open until the required checks have actually passed.
+
+## Leave a handoff after each work session
+
+- Update [PROGRESS.md](PROGRESS.md) with the phase status, completed tasks, and the latest verification results. Record the implementation revision when useful and available.
+- Update [HANDOFF.md](HANDOFF.md) with the first unfinished task, relevant files, how to reproduce or retest, and any blocker. Use paths relative to the repo so another device can follow them.
+- Update [ROADMAP.md](ROADMAP.md) when a phase or acceptance check changes. Record lasting design decisions in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
+
+## Project rules
+
+- Keep Telegram intake and staff authorization under application control. Store the report before optional AI processing. AI suggestions require a staff decision before they affect a report.
+- Tie priority recommendations to available evidence and a relevant policy source. Treat transcripts and photo observations as separate pieces of evidence. Flag uncertain matches for review.
+- Use synthetic reports and sample policy documents for the demo. Keep credentials, private citizen media, and provider tokens out of Git. Document configuration names and setup steps in the repo when they are introduced.
