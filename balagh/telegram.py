@@ -1,15 +1,13 @@
+import re
 from typing import Any
 
 import httpx
 
+from balagh.jobs import JobError
 
-class TelegramError(Exception):
-    def __init__(
-        self, reason: str, *, retryable: bool = True, retry_after: int = 0
-    ) -> None:
-        super().__init__(reason)
-        self.retryable = retryable
-        self.retry_after = retry_after
+
+class TelegramError(JobError):
+    pass
 
 
 class TelegramClient:
@@ -56,3 +54,39 @@ class TelegramClient:
 
     def send_message(self, payload: dict[str, Any]) -> None:
         self.call("sendMessage", payload)
+
+    def download_file(self, file_id: str, limit: int) -> bytes:
+        file = self.call("getFile", {"file_id": file_id})
+        path = file.get("file_path") if isinstance(file, dict) else None
+        if (
+            not isinstance(path, str)
+            or not re.fullmatch(r"[A-Za-z0-9_./-]+", path)
+            or any(part in ("", ".", "..") for part in path.split("/"))
+        ):
+            raise TelegramError("Telegram did not provide a file path")
+        size = file.get("file_size")
+        if isinstance(size, int) and size > limit:
+            raise TelegramError("Telegram file is too large", retryable=False)
+
+        data = bytearray()
+        try:
+            with self._client.stream(
+                "GET",
+                f"https://api.telegram.org/file/bot{self._token}/{path}",
+                follow_redirects=False,
+            ) as response:
+                if not response.is_success:
+                    status = response.status_code
+                    raise TelegramError(
+                        f"Telegram file download failed ({status})",
+                        retryable=status in (404, 429) or status >= 500,
+                    )
+                for chunk in response.iter_bytes():
+                    if len(data) + len(chunk) > limit:
+                        raise TelegramError(
+                            "Telegram file is too large", retryable=False
+                        )
+                    data.extend(chunk)
+        except httpx.RequestError:
+            raise TelegramError("Telegram file download timed out") from None
+        return bytes(data)

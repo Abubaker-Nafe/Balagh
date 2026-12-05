@@ -6,14 +6,14 @@ Last updated 2026-12-05. Keep the history of completed checks in [PROGRESS.md](P
 
 | Item | Current checkpoint |
 | --- | --- |
-| Phase and task | Phase 1, CI verification in task 1.1 of [ROADMAP.md](ROADMAP.md#phase-1-foundation-and-text-intake). |
-| Last completed work | Refreshed the sign-in, queue, and report detail screens and updated the running HTTPS demo. |
-| Branch or revision | Working tree on `main`, based on `08b1995`. Check the branch and working tree when resuming. |
-| Last verification | The 18 regression tests and Chrome desktop and mobile checks passed. The deployed staff queue displays the automatic Roads assignment and sent receipt for `BLG-000003`. See [PROGRESS.md](PROGRESS.md). |
-| Blockers or unfinished changes | GitHub Actions has no recorded run for the implementation in the current working tree. Primary hosted account access and the optional ASR provider probe are pending. |
-| First action | Record the result of the [CI workflow](.github/workflows/ci.yml) on the implementation revision. Verify PostgreSQL startup, migration, and the regression check on the runner. |
-| Relevant files | [Setup and tests](README.md), [intake](balagh/intake.py), [staff routes](balagh/staff.py), [receipt worker](balagh/worker.py), and [deployment options](ROADMAP.md#deployment-options). |
-| Next verification | Record the CI run link and result in [PROGRESS.md](PROGRESS.md). The API, database, worker, and temporary tunnel are running. Use the [live walkthrough](README.md#live-telegram-walkthrough) to repeat the report flow if needed. Close Phase 1 when its required checks pass. |
+| Phase and task | Phase 2, required live walkthrough in [ROADMAP.md](ROADMAP.md#phase-2-voice-and-photo-intake). |
+| Last completed work | Implemented Phase 2, upgraded local HTTPS staging to migration `0002`, and reloaded the worker with the Groq key. |
+| Branch or revision | Phase 2 working tree on `main`, based on `074a7b0`. Check the branch and working tree when resuming. |
+| Last verification | 13 multimedia tests and 31 total tests passed with fixtures. Both Groq models appeared as active and vision returned an observation for a synthetic JPEG. HTTPS health returned 200 and Telegram's webhook had no pending updates. See [PROGRESS.md](PROGRESS.md). |
+| Blockers or unfinished changes | Live Phase 2 acceptance awaits a tester's staged voice note, photo, and pin in Telegram. Primary hosted staging access remains pending. |
+| First action | Send a staged Palestinian Arabic voice note to the dedicated Telegram bot and follow the [voice and photo walkthrough](README.md#live-voice-and-photo-walkthrough). The worker and tunnel are running. |
+| Relevant files | [Voice and photo walkthrough](README.md#live-voice-and-photo-walkthrough), [intake](balagh/intake.py), [media adapters](balagh/media.py), [worker](balagh/worker.py), and [multimedia tests](tests/test_multimedia.py). |
+| Next verification | Compare the staged transcript and pin to the staff report. Verify the separate photo observation, protected media access, and text fallback with the ASR adapter forced to fail. Record outcomes before marking Phase 2 verified. |
 
 ## Before switching devices or agents
 

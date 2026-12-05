@@ -1,19 +1,19 @@
 # Balagh progress
 
-Last updated 2026-12-05 after the staff interface refresh and deployed browser checks. The implementation is in the working tree on `main`, based on `08b1995`.
+Last updated 2026-12-05. Phase 1 was verified at `074a7b0`. The Phase 2 implementation is in the working tree on `main` and running in local HTTPS staging.
 
 ## Current checkpoint
 
-- **Active phase** Phase 1. Foundation and text intake.
-- **Completed locally** FastAPI and PostgreSQL migrations, Compose and CI configuration, transactional Telegram text intake, default department assignment, audited routing corrections, and the receipt worker. The staff interface has responsive sign-in, report queue, and report detail pages.
-- **Verified locally** The PostgreSQL regression suite passed 18 tests. Chrome checks at 320, 390, 768, and 1440 pixels covered the responsive queue and report detail. The rebuilt HTTPS demo passed sign-in, category filtering, report detail, and sign-out checks.
-- **Verified live** `BLG-000001` proved double-confirmation handling, receipt recovery, and manual routing. The submission audit for `BLG-000003` shows automatic assignment to Roads, and its Telegram receipt is Sent.
-- **Next** Record a passing GitHub Actions run for the implementation revision. Primary hosted staging and the optional ASR probe still need access. See [HANDOFF.md](HANDOFF.md).
+- **Active phase** Phase 2. Voice and photo intake.
+- **Completed locally** Durable draft transcription with confirmation, edits, retry, and text fallback. Optional photo attachment and private storage, a separate observation job, and a reviewer evidence panel are implemented.
+- **Verified locally** The 13 multimedia tests and all 31 regression tests passed against PostgreSQL. Telegram and provider responses used fixtures.
+- **Verified on staging** Migration `0002` preserved all three Phase 1 reports. HTTPS health, reviewer sign-in, queue filters, and anonymous photo denial passed. The worker loaded the Groq key. Both configured models appeared as active and Groq returned an observation for a synthetic JPEG.
+- **Next** Run the live Telegram voice and photo walkthrough and the forced ASR failure check. The worker and HTTPS tunnel are running. See [HANDOFF.md](HANDOFF.md).
 
 | Phase | State | Latest verification |
 | --- | --- | --- |
-| 1. Foundation and text intake | In progress | Local suites, live receipt recovery, default assignment, manual routing, and responsive HTTPS staff screens passed. The GitHub Actions run and primary hosted staging are pending. |
-| 2. Voice and photo intake | Not started | Pending |
+| 1. Foundation and text intake | Verified | Required CI, local suites, live receipt recovery, default assignment, manual routing, and responsive staff screens over HTTPS passed. [GitHub Actions](https://github.com/Abubaker-Nafe/Balagh/actions/runs/47473624089) |
+| 2. Voice and photo intake | In progress | Fixture suites, staging upgrade, Groq model access, and a live vision probe passed. The complete live Telegram walkthrough is pending. |
 | 3. Agent triage | Not started | Pending |
 | 4. AI evaluation | Not started | Pending |
 | 5. Deployment and demo | Not started | Pending |
@@ -41,6 +41,11 @@ Add a row for each required run or walkthrough. Include the date and implementat
 | 2026-12-05 | Phase 1 regression | `python -m pytest -q`, `alembic check`, and Telegram webhook status | Project `.venv`, Docker PostgreSQL 17.12, live test bot | 16 tests passed with two dependency deprecation warnings. Alembic found no schema drift. The webhook had zero pending updates and no reported delivery error. The worker and tunnel were running. |
 | 2026-12-05 | Phase 1, Tasks 1.2 and 1.3 | Required pytest files, full regression, and rebuilt HTTPS staff queue | Docker PostgreSQL 17.12 and the existing Cloudflare Quick Tunnel | Both runs passed 18 tests with fixture Telegram delivery. Verified default routing for Roads and Water, unassigned fallback, category filtering, and audited correction. The staging filters showed the existing report under Water and preserved its audit history. Alembic found no schema drift. |
 | 2026-12-05 | Phase 1, Task 1.3 | Staff interface review and regression | Headless Chrome, Docker PostgreSQL 17.12, and the existing Cloudflare Quick Tunnel | Inspected desktop and phone captures. At widths from 320 to 1440 pixels, checked page layout and report navigation. The deployed pages loaded the new styles and photograph, and sign-in, filters, routing controls, audit visibility, and sign-out worked. The 18 regression tests passed. |
+| 2026-12-05 | Phase 1 acceptance | Required Phase 1 pytest files, full regression, and GitHub Actions | Clean `main` at `074a7b0`, local Docker PostgreSQL and GitHub Actions | Both local runs passed 18 tests. The push workflow initialized PostgreSQL, applied migrations, found no schema drift, and passed pytest. [GitHub Actions](https://github.com/Abubaker-Nafe/Balagh/actions/runs/47473624089) |
+| 2026-12-05 | Phase 2, Tasks 2.1–2.3 | `python -m pytest -q tests/test_multimedia.py`, `python -m pytest -q`, and Ruff | Phase 2 working tree, Python 3.12, isolated schemas on Docker PostgreSQL 17 | 13 multimedia tests and 31 total tests passed with two dependency deprecation warnings. Fixtures covered confirmation, late and failed ASR results, JPEG validation and retry, separate observations, and photo permissions. Ruff passed. |
+| 2026-12-05 | Phase 2, staging upgrade | `docker compose config -q`, Compose build and restart, `alembic current`, `alembic check`, HTTPS smoke check, and Telegram webhook status | Local Docker Compose and the existing Cloudflare Quick Tunnel | `0002` at head with no schema drift. All three existing reports remained. HTTPS health, reviewer sign-in with a secure cookie, Roads and Water filters, and anonymous photo access denial passed. Telegram reported zero pending updates and no delivery error. |
+| 2026-12-05 | Phase 2, provider preflight | Recreate the Compose worker, list Groq models, and send a generated JPEG through the vision adapter | Local HTTPS staging worker with `GROQ_API_KEY` | The worker loaded the key and default models. Groq returned HTTP 200 for model listing, both defaults were listed as active, and vision returned an observation. HTTPS health returned 200. Telegram reported zero pending updates and no delivery error. |
+| 2026-12-05 | Phase 2, required walkthrough | Live Telegram voice note and photo, followed by forced ASR failure | Local HTTPS staging with the dedicated test bot | Pending a tester's report. The ASR fallback passed with a fixture provider. [Voice and photo walkthrough](README.md#live-voice-and-photo-walkthrough). |
 
 ## Sign-in photograph
 
