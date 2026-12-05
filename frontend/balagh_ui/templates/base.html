@@ -1,0 +1,51 @@
+{% macro brand(href) -%}
+<a class="brand" href="{{ href }}">
+  <span class="brand-mark" aria-hidden="true"><span></span></span>
+  <span class="brand-name">Balagh<small>Municipal staff</small></span>
+</a>
+{%- endmacro %}
+{% macro priority_tag(priority, fallback="Awaiting review") -%}
+<span class="priority-tag{% if priority %} priority-{{ priority }}{% endif %}">{{ priority|capitalize if priority else fallback }}</span>
+{%- endmacro %}
+{% macro review_fields(version, csrf_token) -%}
+<input name="csrf_token" type="hidden" value="{{ csrf_token }}">
+<input name="version" type="hidden" value="{{ version }}">
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Balagh{% endblock %}</title>
+  <link rel="stylesheet" href="/static/staff.css?v=4">
+</head>
+<body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
+  {% if reviewer %}
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <header class="workspace-bar">
+    <div class="workspace-header">
+      {{ brand('/staff') }}
+      <nav class="workspace-nav" aria-label="Staff navigation">
+        <a href="/staff" aria-current="{{ 'page' if request.url.path == '/staff' else 'location' }}">
+          <span class="queue-icon" aria-hidden="true"></span>
+          Report queue
+        </a>
+      </nav>
+      <div class="staff-account">
+        <span class="account-initial" aria-hidden="true">{{ reviewer.username[:1]|upper }}</span>
+        <div class="account-details">
+          <strong>{{ reviewer.username }}</strong>
+        </div>
+        <form action="/staff/logout" method="post">
+          <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+          <button type="submit" class="sign-out">Sign out</button>
+        </form>
+      </div>
+    </div>
+  </header>
+  {% endif %}
+  <main id="main-content" class="{{ 'workspace-main' if reviewer else 'sign-in-layout' }}">
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

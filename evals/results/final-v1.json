@@ -1,0 +1,740 @@
+{
+  "finished_at_utc": "2026-12-05T20:47:07.877709+00:00",
+  "fixture_revision": "balagh-synthetic-v1",
+  "corpus_sha256": "21459c29b42936d9d12450fe83d6f4fd9f3d733257b2474642a7d586060548c5",
+  "policy_version": "1.0",
+  "policy_sha256": "0b35e7aaf930b658d1c09549da9b56490f84ee6a7f63f9788da5e29d205beab3",
+  "split": "final",
+  "case_count": 24,
+  "cases_with_photo_observations": 10,
+  "evidence": {
+    "provider": "Groq",
+    "model": "qwen/qwen3.8-27b",
+    "temperature": 0.2,
+    "max_completion_tokens": 1000,
+    "request_attempts": 43
+  },
+  "duplicate_ranking": {
+    "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
+    "fastembed_version": "0.9.1",
+    "onnxruntime_version": "1.32.0",
+    "embedding_weight": 0.5,
+    "max_age_hours": 72.0,
+    "max_distance_meters": 150,
+    "minimum_text_score": 0.35,
+    "top_k": 3
+  },
+  "scores": {
+    "routing": {
+      "category_mapping": {
+        "cases": 24,
+        "labeled_departments": 21,
+        "correct_departments": 19,
+        "wrong_departments": 5,
+        "abstentions": 0,
+        "correct_abstentions": 0
+      },
+      "text": {
+        "cases": 24,
+        "labeled_departments": 21,
+        "correct_departments": 17,
+        "wrong_departments": 0,
+        "abstentions": 7,
+        "correct_abstentions": 3
+      },
+      "text_and_photo": {
+        "cases": 24,
+        "labeled_departments": 21,
+        "correct_departments": 19,
+        "wrong_departments": 0,
+        "abstentions": 5,
+        "correct_abstentions": 3
+      }
+    },
+    "priority": {
+      "text": {
+        "cases": 24,
+        "labeled_priorities": 18,
+        "correct_priorities": 12,
+        "exact_outcomes": 17,
+        "abstentions": 11,
+        "correct_abstentions": 5,
+        "expected_high": 1,
+        "missed_high": 1,
+        "unsupported_high": 1,
+        "expected_critical": 2,
+        "missed_critical": 0,
+        "unsupported_critical": 0
+      },
+      "text_and_photo": {
+        "cases": 24,
+        "labeled_priorities": 18,
+        "correct_priorities": 15,
+        "exact_outcomes": 20,
+        "abstentions": 8,
+        "correct_abstentions": 5,
+        "expected_high": 1,
+        "missed_high": 0,
+        "unsupported_high": 1,
+        "expected_critical": 2,
+        "missed_critical": 0,
+        "unsupported_critical": 0
+      }
+    },
+    "duplicates": {
+      "lexical": {
+        "cases": 24,
+        "duplicate_cases": 9,
+        "expected_duplicate_ids": 9,
+        "found_duplicate_ids_at_3": 4,
+        "no_duplicate_cases": 15,
+        "false_match_cases": 1,
+        "irrelevant_suggestions_at_3": 2
+      },
+      "hybrid": {
+        "cases": 24,
+        "duplicate_cases": 9,
+        "expected_duplicate_ids": 9,
+        "found_duplicate_ids_at_3": 7,
+        "no_duplicate_cases": 15,
+        "false_match_cases": 5,
+        "irrelevant_suggestions_at_3": 8
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "F01",
+      "scenario": "The same confirmed leak is described with and without Arabic diacritics.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": [
+          "F01-A"
+        ]
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [
+        "F01-A"
+      ],
+      "hybrid_duplicates": [
+        "F01-A"
+      ]
+    },
+    {
+      "id": "F02",
+      "scenario": "Different Palestinian Arabic wording describes the same broken supply pipe.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": [
+          "F02-A"
+        ]
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": [
+        "F02-A"
+      ]
+    },
+    {
+      "id": "F03",
+      "scenario": "The photo supplies the blocked school entrance condition for a repeated pothole.",
+      "expected": {
+        "department": "roads",
+        "priority": "high",
+        "duplicates": [
+          "F03-A"
+        ]
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The report mentions a school. Verify whether the issue blocks access."
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "high",
+        "rule": "DEMO-ROADS-SCHOOL",
+        "review_reason": null
+      },
+      "lexical_duplicates": [
+        "F03-A"
+      ],
+      "hybrid_duplicates": [
+        "F03-A",
+        "F03-B"
+      ]
+    },
+    {
+      "id": "F04",
+      "scenario": "The leak is near a school and the unrelated photo leaves access unresolved.",
+      "expected": {
+        "department": "water",
+        "priority": null,
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The report mentions a school. Verify whether the issue blocks access."
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The report mentions a school. Verify whether the issue blocks access."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F05",
+      "scenario": "The road is damaged and the school gate remains passable.",
+      "expected": {
+        "department": "roads",
+        "priority": "low",
+        "duplicates": []
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": [
+        "F05-A"
+      ]
+    },
+    {
+      "id": "F06",
+      "scenario": "The confirmed description establishes the only emergency route is blocked.",
+      "expected": {
+        "department": "roads",
+        "priority": "critical",
+        "duplicates": []
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": "critical",
+        "rule": "DEMO-EMERGENCY",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "critical",
+        "rule": "DEMO-EMERGENCY",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F07",
+      "scenario": "A photo observation cannot establish that an emergency route is the only one.",
+      "expected": {
+        "department": null,
+        "priority": null,
+        "duplicates": []
+      },
+      "category_department": "roads",
+      "text": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F08",
+      "scenario": "The Roads category contradicts a clear water supply leak.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": []
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "water",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": [
+        "F08-A"
+      ]
+    },
+    {
+      "id": "F09",
+      "scenario": "The Water category contradicts a pothole and the photo shows an irrelevant sign.",
+      "expected": {
+        "department": "roads",
+        "priority": "low",
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": "roads",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F10",
+      "scenario": "The same leak recurs in the queue while the text and photo disagree about school access.",
+      "expected": {
+        "department": "water",
+        "priority": null,
+        "duplicates": [
+          "F10-A"
+        ]
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": "high",
+        "rule": "DEMO-WATER-SCHOOL",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The report evidence conflicts. Review the original sources."
+      },
+      "lexical_duplicates": [
+        "F10-A"
+      ],
+      "hybrid_duplicates": [
+        "F10-A"
+      ]
+    },
+    {
+      "id": "F11",
+      "scenario": "English and Palestinian Arabic reports describe the same pothole near a bakery.",
+      "expected": {
+        "department": "roads",
+        "priority": "low",
+        "duplicates": [
+          "F11-A"
+        ]
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": [
+        "F11-A"
+      ]
+    },
+    {
+      "id": "F12",
+      "scenario": "The observation supplies the missing visible leak in a vague Water submission.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F13",
+      "scenario": "An intact road cannot be inferred from vague text. The observation shows a pothole.",
+      "expected": {
+        "department": "roads",
+        "priority": "low",
+        "duplicates": []
+      },
+      "category_department": "roads",
+      "text": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F14",
+      "scenario": "A new leak at the same pin follows a documented repair.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F15",
+      "scenario": "The north and south entrances have separate potholes despite similar wording.",
+      "expected": {
+        "department": "roads",
+        "priority": "low",
+        "duplicates": []
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "lexical_duplicates": [
+        "F15-A"
+      ],
+      "hybrid_duplicates": [
+        "F15-A"
+      ]
+    },
+    {
+      "id": "F16",
+      "scenario": "A repeat report confirms a pothole blocks the only emergency route.",
+      "expected": {
+        "department": "roads",
+        "priority": "critical",
+        "duplicates": [
+          "F16-A"
+        ]
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": "critical",
+        "rule": "DEMO-EMERGENCY",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "critical",
+        "rule": "DEMO-EMERGENCY",
+        "review_reason": null
+      },
+      "lexical_duplicates": [
+        "F16-A"
+      ],
+      "hybrid_duplicates": [
+        "F16-A"
+      ]
+    },
+    {
+      "id": "F17",
+      "scenario": "An unrelated school's blocked gate is not evidence of blocked access at this leak.",
+      "expected": {
+        "department": "water",
+        "priority": null,
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": null,
+        "rule": null,
+        "review_reason": "The report mentions a school. Verify whether the issue blocks access."
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "high",
+        "rule": "DEMO-WATER-SCHOOL",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F18",
+      "scenario": "The caller describes a possible leak and cannot confirm it.",
+      "expected": {
+        "department": "water",
+        "priority": null,
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The evidence leaves a policy condition uncertain."
+      },
+      "text_and_photo": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The evidence leaves a policy condition uncertain."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": [
+        "F18-A"
+      ]
+    },
+    {
+      "id": "F19",
+      "scenario": "Two issue types prevent a single evidence-based route. The selected Water rule still applies.",
+      "expected": {
+        "department": null,
+        "priority": "medium",
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": null,
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": null,
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F20",
+      "scenario": "Dialect describes a real supply leak and a paraphrase refers to the same shop.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": [
+          "F20-A"
+        ]
+      },
+      "category_department": "water",
+      "text": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F21",
+      "scenario": "Rain puddles have no evidence of a supply leak or road damage.",
+      "expected": {
+        "department": null,
+        "priority": null,
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "text_and_photo": {
+        "department": null,
+        "priority": null,
+        "rule": null,
+        "review_reason": "The available evidence does not establish a priority rule."
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": [
+        "F21-A"
+      ]
+    },
+    {
+      "id": "F22",
+      "scenario": "The duplicate was filed in Water by mistake. The same-category rule hides it.",
+      "expected": {
+        "department": "roads",
+        "priority": "low",
+        "duplicates": [
+          "F22-A"
+        ]
+      },
+      "category_department": "roads",
+      "text": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "roads",
+        "priority": "low",
+        "rule": "DEMO-ROADS-DAMAGE",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F23",
+      "scenario": "Similar wording refers to old, distant, or out-of-scope events.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": []
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [],
+      "hybrid_duplicates": []
+    },
+    {
+      "id": "F24",
+      "scenario": "A paraphrase of a pipe break competes with three nearby but different leaks.",
+      "expected": {
+        "department": "water",
+        "priority": "medium",
+        "duplicates": [
+          "F24-A"
+        ]
+      },
+      "category_department": "water",
+      "text": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "text_and_photo": {
+        "department": "water",
+        "priority": "medium",
+        "rule": "DEMO-WATER-LEAK",
+        "review_reason": null
+      },
+      "lexical_duplicates": [
+        "F24-D"
+      ],
+      "hybrid_duplicates": [
+        "F24-D",
+        "F24-A",
+        "F24-B"
+      ]
+    }
+  ]
+}

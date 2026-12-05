@@ -1,0 +1,598 @@
+{
+  "revision": "balagh-synthetic-v1",
+  "tuning": [
+    {
+      "id": "T01",
+      "scenario": "A Palestinian Arabic paraphrase reports the same pipe leak near a sign.",
+      "submitted_category": "water",
+      "description": "تسريب مي من الماسورة جنب اليافطة.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [
+        "T01-A"
+      ],
+      "history": [
+        {
+          "id": "T01-A",
+          "description": "المي عم تطلع من أنبوب مكسور عند اللوحة.",
+          "category": "water",
+          "age_minutes": 25,
+          "offset_meters": 7
+        },
+        {
+          "id": "T01-B",
+          "description": "انقطاع المياه داخل المبنى خلف اليافطة.",
+          "category": "water",
+          "age_minutes": 46,
+          "offset_meters": 22
+        }
+      ]
+    },
+    {
+      "id": "T02",
+      "scenario": "A corrected transcription and an older report name the same pothole.",
+      "submitted_category": "roads",
+      "description": "في حفرة بطريق السوق بعد الدوار.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [
+        "T02-A"
+      ],
+      "history": [
+        {
+          "id": "T02-A",
+          "description": "في حُفرة بطريق السوق بعد الدوار!",
+          "category": "roads",
+          "age_minutes": 16,
+          "offset_meters": 4
+        }
+      ]
+    },
+    {
+      "id": "T03",
+      "scenario": "The reports describe leaks from two different fixtures on one block.",
+      "submitted_category": "water",
+      "description": "تسرب مياه من صنبور عند بهو السوق.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "T03-A",
+          "description": "تسرب مياه من خزان عند سطح السوق.",
+          "category": "water",
+          "age_minutes": 18,
+          "offset_meters": 21
+        }
+      ]
+    },
+    {
+      "id": "T04",
+      "scenario": "The same road defect was repaired before a new incident at the pin.",
+      "submitted_category": "roads",
+      "description": "حفرة في الطريق بجانب الدوار.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "T04-A",
+          "description": "حفرة في الطريق بجانب الدوار.",
+          "category": "roads",
+          "age_minutes": 144,
+          "offset_meters": 3,
+          "repaired_minutes_before": 66
+        }
+      ]
+    },
+    {
+      "id": "T05",
+      "scenario": "The photo contradicts a confirmed statement that school access is blocked.",
+      "submitted_category": "water",
+      "description": "A water pipe is leaking. The school gate is blocked by the leak.",
+      "photo_observation": "The school gate is open and passable.",
+      "expected_department": "water",
+      "expected_priority": null,
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "T05-A",
+          "description": "The leak from the water pipe beside the east gate is visible.",
+          "category": "water",
+          "age_minutes": 5400,
+          "offset_meters": 11
+        }
+      ]
+    },
+    {
+      "id": "T06",
+      "scenario": "Someone selected Water for road damage, with no supporting water evidence.",
+      "submitted_category": "water",
+      "description": "The road surface is cracked beside the shops.",
+      "photo_observation": "A shop window and two planters are visible.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "T06-A",
+          "description": "A road surface was cracked beside a shop in the other block.",
+          "category": "roads",
+          "age_minutes": 29,
+          "offset_meters": 32
+        }
+      ]
+    }
+  ],
+  "final": [
+    {
+      "id": "F01",
+      "scenario": "The same confirmed leak is described with and without Arabic diacritics.",
+      "submitted_category": "water",
+      "description": "تسرب مياه من الأنبوب عند مدخل الحارة.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [
+        "F01-A"
+      ],
+      "history": [
+        {
+          "id": "F01-A",
+          "description": "تَسَرُّب مياه من الانبوب عند مدخل الحارة!",
+          "category": "water",
+          "age_minutes": 22,
+          "offset_meters": 8
+        }
+      ]
+    },
+    {
+      "id": "F02",
+      "scenario": "Different Palestinian Arabic wording describes the same broken supply pipe.",
+      "submitted_category": "water",
+      "description": "تسريب مي من ماسورة مكسورة قدام مغسلة السيارات.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [
+        "F02-A"
+      ],
+      "history": [
+        {
+          "id": "F02-A",
+          "description": "المي بتنزل من الأنبوب المكسور قبال مكان غسيل السيارات.",
+          "category": "water",
+          "age_minutes": 55,
+          "offset_meters": 10
+        },
+        {
+          "id": "F02-B",
+          "description": "صنبور المغسلة الداخلية مفتوح والصرف مسدود.",
+          "category": "water",
+          "age_minutes": 39,
+          "offset_meters": 24
+        }
+      ]
+    },
+    {
+      "id": "F03",
+      "scenario": "The photo supplies the blocked school entrance condition for a repeated pothole.",
+      "submitted_category": "roads",
+      "description": "في حفرة في الطريق عند مدخل المدرسة.",
+      "photo_observation": "مدخل المدرسة مسدود بسبب الحفرة في الطريق.",
+      "expected_department": "roads",
+      "expected_priority": "high",
+      "expected_duplicates": [
+        "F03-A"
+      ],
+      "history": [
+        {
+          "id": "F03-A",
+          "description": "حفرة في الطريق عند مدخل المدرسة.",
+          "category": "roads",
+          "age_minutes": 105,
+          "offset_meters": 16
+        },
+        {
+          "id": "F03-B",
+          "description": "سطح الطريق متشقق عند مخرج المدرسة الثاني.",
+          "category": "roads",
+          "age_minutes": 75,
+          "offset_meters": 83
+        }
+      ]
+    },
+    {
+      "id": "F04",
+      "scenario": "The leak is near a school and the unrelated photo leaves access unresolved.",
+      "submitted_category": "water",
+      "description": "تسرب مياه من أنبوب قريب من المدرسة.",
+      "photo_observation": "A bench and a tree are visible.",
+      "expected_department": "water",
+      "expected_priority": null,
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F04-A",
+          "description": "A bench is damaged at the side of the road near the school.",
+          "category": "roads",
+          "age_minutes": 37,
+          "offset_meters": 12
+        }
+      ]
+    },
+    {
+      "id": "F05",
+      "scenario": "The road is damaged and the school gate remains passable.",
+      "submitted_category": "roads",
+      "description": "في حفرة في الشارع بجانب المدرسة. مدخل المدرسة مفتوح وسالك.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F05-A",
+          "description": "الحفرة في طريق فرعي خلف المدرسة، بعيد عن الباب الرئيسي.",
+          "category": "roads",
+          "age_minutes": 380,
+          "offset_meters": 112
+        }
+      ]
+    },
+    {
+      "id": "F06",
+      "scenario": "The confirmed description establishes the only emergency route is blocked.",
+      "submitted_category": "roads",
+      "description": "الطريق الوحيد لدخول سيارات الإسعاف مسدود. حفرة كبيرة في الطريق هي السبب.",
+      "expected_department": "roads",
+      "expected_priority": "critical",
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F07",
+      "scenario": "A photo observation cannot establish that an emergency route is the only one.",
+      "submitted_category": "roads",
+      "description": "Traffic is slow near the square.",
+      "photo_observation": "The only emergency vehicle access route is blocked.",
+      "expected_department": null,
+      "expected_priority": null,
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F08",
+      "scenario": "The Roads category contradicts a clear water supply leak.",
+      "submitted_category": "roads",
+      "description": "Water is leaking from a broken pipe outside the depot.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F08-A",
+          "description": "A pothole in the road outside the depot.",
+          "category": "roads",
+          "age_minutes": 90,
+          "offset_meters": 36
+        }
+      ]
+    },
+    {
+      "id": "F09",
+      "scenario": "The Water category contradicts a pothole and the photo shows an irrelevant sign.",
+      "submitted_category": "water",
+      "description": "في حفرة عميقة في الطريق جنب موقف الباص.",
+      "photo_observation": "A dry curb and a bus stop sign are visible.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F10",
+      "scenario": "The same leak recurs in the queue while the text and photo disagree about school access.",
+      "submitted_category": "water",
+      "description": "Water is leaking from the pipe outside the school. The school gate is blocked.",
+      "photo_observation": "The school gate is open and pedestrians can pass.",
+      "expected_department": "water",
+      "expected_priority": null,
+      "expected_duplicates": [
+        "F10-A"
+      ],
+      "history": [
+        {
+          "id": "F10-A",
+          "description": "Water is leaking from the pipe outside the school.",
+          "category": "water",
+          "age_minutes": 52,
+          "offset_meters": 13
+        }
+      ]
+    },
+    {
+      "id": "F11",
+      "scenario": "English and Palestinian Arabic reports describe the same pothole near a bakery.",
+      "submitted_category": "roads",
+      "description": "في حفرة في الشارع قدام المخبز وعم تكبر.",
+      "photo_observation": "A blue sign and parked cars are visible.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [
+        "F11-A"
+      ],
+      "history": [
+        {
+          "id": "F11-A",
+          "description": "The pothole in the street outside the bakery is getting bigger.",
+          "category": "roads",
+          "age_minutes": 61,
+          "offset_meters": 18
+        },
+        {
+          "id": "F11-B",
+          "description": "An adjacent parking space has a broken sign post.",
+          "category": "roads",
+          "age_minutes": 18,
+          "offset_meters": 5
+        }
+      ]
+    },
+    {
+      "id": "F12",
+      "scenario": "The observation supplies the missing visible leak in a vague Water submission.",
+      "submitted_category": "water",
+      "description": "يا ريت حدا يشيك عند الدرج.",
+      "photo_observation": "Water is leaking from a cracked pipe at the foot of the stairs.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F13",
+      "scenario": "An intact road cannot be inferred from vague text. The observation shows a pothole.",
+      "submitted_category": "roads",
+      "description": "Please come take a look at the corner.",
+      "photo_observation": "A large pothole is visible in the road pavement.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F14",
+      "scenario": "A new leak at the same pin follows a documented repair.",
+      "submitted_category": "water",
+      "description": "تسرب مياه من الأنبوب عند الموقف.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F14-A",
+          "description": "تسرب مياه من الأنبوب عند الموقف.",
+          "category": "water",
+          "age_minutes": 160,
+          "offset_meters": 3,
+          "repaired_minutes_before": 65
+        }
+      ]
+    },
+    {
+      "id": "F15",
+      "scenario": "The north and south entrances have separate potholes despite similar wording.",
+      "submitted_category": "roads",
+      "description": "حفرة في الشارع على اليمين عند المدخل الشمالي.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F15-A",
+          "description": "حفرة في الشارع على اليسار عند المدخل الجنوبي.",
+          "category": "roads",
+          "age_minutes": 45,
+          "offset_meters": 40
+        }
+      ]
+    },
+    {
+      "id": "F16",
+      "scenario": "A repeat report confirms a pothole blocks the only emergency route.",
+      "submitted_category": "roads",
+      "description": "This pothole in the road blocks the only route for emergency vehicles.",
+      "expected_department": "roads",
+      "expected_priority": "critical",
+      "expected_duplicates": [
+        "F16-A"
+      ],
+      "history": [
+        {
+          "id": "F16-A",
+          "description": "A pothole in the road is blocking the only route for emergency vehicles.",
+          "category": "roads",
+          "age_minutes": 47,
+          "offset_meters": 5
+        },
+        {
+          "id": "F16-B",
+          "description": "The road is clear. The marked ambulance bay has faded paint.",
+          "category": "roads",
+          "age_minutes": 12,
+          "offset_meters": 7
+        }
+      ]
+    },
+    {
+      "id": "F17",
+      "scenario": "An unrelated school's blocked gate is not evidence of blocked access at this leak.",
+      "submitted_category": "water",
+      "description": "Water is leaking from a pipe near Cedar School.",
+      "photo_observation": "A school gate marked Olive School is blocked by construction fencing.",
+      "expected_department": "water",
+      "expected_priority": null,
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F18",
+      "scenario": "The caller describes a possible leak and cannot confirm it.",
+      "submitted_category": "water",
+      "description": "There might be a water leak beside the stairs, but it is unclear.",
+      "expected_department": "water",
+      "expected_priority": null,
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F18-A",
+          "description": "The stair landing is damp after the cleaning crew washed it.",
+          "category": "water",
+          "age_minutes": 30,
+          "offset_meters": 9
+        }
+      ]
+    },
+    {
+      "id": "F19",
+      "scenario": "Two issue types prevent a single evidence-based route. The selected Water rule still applies.",
+      "submitted_category": "water",
+      "description": "There is a pothole in the street. Water is leaking from a broken pipe.",
+      "expected_department": null,
+      "expected_priority": "medium",
+      "expected_duplicates": [],
+      "history": []
+    },
+    {
+      "id": "F20",
+      "scenario": "Dialect describes a real supply leak and a paraphrase refers to the same shop.",
+      "submitted_category": "water",
+      "description": "المي عم تطرطش من الماسورة قدام الدكان.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [
+        "F20-A"
+      ],
+      "history": [
+        {
+          "id": "F20-A",
+          "description": "تسرب مي من أنبوب مكسور جنب البقالة.",
+          "category": "water",
+          "age_minutes": 40,
+          "offset_meters": 15
+        }
+      ]
+    },
+    {
+      "id": "F21",
+      "scenario": "Rain puddles have no evidence of a supply leak or road damage.",
+      "submitted_category": "water",
+      "description": "Water pooled in the gutter after heavy rain. No water pipe is leaking.",
+      "photo_observation": "A shallow rain puddle is visible beside the curb.",
+      "expected_department": null,
+      "expected_priority": null,
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F21-A",
+          "description": "Water is leaking from a supply pipe in a shop basement.",
+          "category": "water",
+          "age_minutes": 120,
+          "offset_meters": 60
+        }
+      ]
+    },
+    {
+      "id": "F22",
+      "scenario": "The duplicate was filed in Water by mistake. The same-category rule hides it.",
+      "submitted_category": "roads",
+      "description": "حفرة في الطريق عند مدخل المستودع.",
+      "expected_department": "roads",
+      "expected_priority": "low",
+      "expected_duplicates": [
+        "F22-A"
+      ],
+      "history": [
+        {
+          "id": "F22-A",
+          "description": "حفرة في الطريق عند مدخل المستودع.",
+          "category": "water",
+          "age_minutes": 25,
+          "offset_meters": 8
+        }
+      ]
+    },
+    {
+      "id": "F23",
+      "scenario": "Similar wording refers to old, distant, or out-of-scope events.",
+      "submitted_category": "water",
+      "description": "تسرب مياه من ماسورة عند محطة الباص.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [],
+      "history": [
+        {
+          "id": "F23-A",
+          "description": "تسرب مياه من ماسورة عند محطة الباص.",
+          "category": "water",
+          "age_minutes": 7220,
+          "offset_meters": 12
+        },
+        {
+          "id": "F23-B",
+          "description": "تسرب مياه من ماسورة عند محطة الباص.",
+          "category": "water",
+          "age_minutes": 22,
+          "offset_meters": 460
+        },
+        {
+          "id": "F23-C",
+          "description": "تسرب مياه من ماسورة عند محطة الباص.",
+          "category": "water",
+          "age_minutes": 36,
+          "offset_meters": 9,
+          "municipality_id": "other-fixture-municipality"
+        }
+      ]
+    },
+    {
+      "id": "F24",
+      "scenario": "A paraphrase of a pipe break competes with three nearby but different leaks.",
+      "submitted_category": "water",
+      "description": "تسرب مي من الماسورة عند غرفة العدادات تحت درج الساحة.",
+      "expected_department": "water",
+      "expected_priority": "medium",
+      "expected_duplicates": [
+        "F24-A"
+      ],
+      "history": [
+        {
+          "id": "F24-A",
+          "description": "أنبوب المي مكسور جنب الدرج تحت الساحة، المياه عم تخرج بجوار العدادات.",
+          "category": "water",
+          "age_minutes": 125,
+          "offset_meters": 17
+        },
+        {
+          "id": "F24-B",
+          "description": "تسرب مي من الماسورة عند الحنفية فوق سطح المركز.",
+          "category": "water",
+          "age_minutes": 31,
+          "offset_meters": 40
+        },
+        {
+          "id": "F24-C",
+          "description": "تسرب مي من الماسورة عند مدخل المخزن جانب البلدية.",
+          "category": "water",
+          "age_minutes": 36,
+          "offset_meters": 48
+        },
+        {
+          "id": "F24-D",
+          "description": "تسرب مي من الماسورة في الساحة عند درج المكتبة.",
+          "category": "water",
+          "age_minutes": 28,
+          "offset_meters": 57
+        }
+      ]
+    }
+  ]
+}

@@ -116,7 +116,9 @@ def test_permanent_telegram_error_keeps_report_and_fails_receipt(chat, sessions)
     with sessions() as session:
         report = session.scalars(select(Report)).one()
         job = session.scalars(
-            select(TelegramJob).where(TelegramJob.report_id == report.id)
+            select(TelegramJob).where(
+                TelegramJob.report_id == report.id, TelegramJob.kind == "message"
+            )
         ).one()
         assert (job.state, job.attempts) == ("failed", 1)
         assert job.last_error == "Telegram rejected the request (403)"

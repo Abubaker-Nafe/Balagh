@@ -1,0 +1,46 @@
+{
+  "document": "Demo municipal priority policy",
+  "version": "1.0",
+  "rules": [
+    {
+      "code": "DEMO-EMERGENCY",
+      "section": "2.1",
+      "title": "Only emergency route blocked",
+      "category": null,
+      "priority": "critical",
+      "conditions": ["emergency_route_blocked"]
+    },
+    {
+      "code": "DEMO-WATER-SCHOOL",
+      "section": "3.1",
+      "title": "Water leak blocking school access",
+      "category": "water",
+      "priority": "high",
+      "conditions": ["water_leak", "school_access_blocked"]
+    },
+    {
+      "code": "DEMO-WATER-LEAK",
+      "section": "3.2",
+      "title": "Water leak",
+      "category": "water",
+      "priority": "medium",
+      "conditions": ["water_leak"]
+    },
+    {
+      "code": "DEMO-ROADS-SCHOOL",
+      "section": "4.1",
+      "title": "Road damage blocking school access",
+      "category": "roads",
+      "priority": "high",
+      "conditions": ["road_damage", "school_access_blocked"]
+    },
+    {
+      "code": "DEMO-ROADS-DAMAGE",
+      "section": "4.2",
+      "title": "Road-surface damage",
+      "category": "roads",
+      "priority": "low",
+      "conditions": ["road_damage"]
+    }
+  ]
+}

@@ -6,8 +6,6 @@ import httpx
 import pytest
 from PIL import Image
 from sqlalchemy import select
-from test_staff import csrf, seed_staff, sign_in
-from test_worker import FakeTelegram
 
 from balagh.config import Settings
 from balagh.jobs import JobError
@@ -23,6 +21,8 @@ from balagh.models import (
 )
 from balagh.telegram import TelegramClient, TelegramError
 from balagh.worker import MAX_ATTEMPTS, deliver_next
+from test_staff import csrf, seed_staff, sign_in
+from test_worker import FakeTelegram
 
 PIN = {"latitude": 31.5311, "longitude": 35.0950}
 VOICE = {"file_id": "voice", "duration": 6, "file_size": 20}
@@ -123,16 +123,24 @@ def test_voice_is_durable_and_corrected_text_requires_final_confirmation(
 
 @pytest.mark.parametrize("retry", [False, True])
 def test_asr_failure_allows_text_or_a_retry(chat, sessions, media, monkeypatch, retry):
-    def unavailable(audio):
-        raise JobError("Fixture transcription failure", retryable=False)
+    def unexpected_request(request):
+        pytest.fail("A worker with a missing key should fail before calling Groq")
 
     send_voice(chat)
-    with monkeypatch.context() as patch:
-        patch.setattr(media, "transcribe", unavailable)
+    settings = Settings(_env_file=None, database_url="unused", groq_api_key="")
+    transport = httpx.MockTransport(unexpected_request)
+    with httpx.Client(transport=transport) as client, monkeypatch.context() as patch:
+        patch.setattr(
+            media, "transcribe", GroqMediaProvider(settings, client).transcribe
+        )
         drain(sessions, media)
     with sessions() as session:
         assert session.scalars(select(Draft)).one().state == "voice_failed"
         assert session.scalar(select(Report)) is None
+        job = session.scalars(
+            select(TelegramJob).where(TelegramJob.kind == "transcribe")
+        ).one()
+        assert (job.state, job.last_error) == ("failed", "Groq API key is missing")
     if retry:
         assert chat.post(chat.callback(chat.button("retry_voice"))).status_code == 200
         drain(sessions, media)
@@ -225,7 +233,7 @@ def test_optional_photo_jobs_are_atomic_and_evidence_is_separate(
             session.scalars(
                 select(TelegramJob.kind).where(TelegramJob.report_id == report.id)
             )
-        ) == ["message", "observe_photo"]
+        ) == ["message", "observe_photo", "triage"]
         path = f"/staff/reports/{report.id}"
 
     assert "Analysis queued" in client.get(path).text
