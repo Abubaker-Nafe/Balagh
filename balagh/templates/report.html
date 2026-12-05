@@ -12,7 +12,7 @@
 <div class="report-grid">
   <section class="panel detail-panel report-details" aria-labelledby="report-details-title">
     <h2 id="report-details-title">Submitted report</h2>
-    <p class="field-caption">Description</p>
+    <p class="field-caption">Confirmed description</p>
     <p class="description" dir="auto">{{ report.description }}</p>
     <dl class="report-meta">
       <div>
@@ -24,6 +24,28 @@
         <dd><time datetime="{{ report.created_at.isoformat() }}">{{ report.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time></dd>
       </div>
     </dl>
+    {% if photo %}
+    <section class="photo-evidence" aria-labelledby="photo-title">
+      <div class="photo-heading">
+        <h3 id="photo-title">Attached photo</h3>
+        <span class="status-chip status-{{ photo.status }}">
+          {{ {"pending": "Analysis queued", "sending": "Processing", "sent": "Analyzed", "failed": "Analysis unavailable"}[photo.status] }}
+        </span>
+      </div>
+      {% if photo.stored %}
+      {% set photo_url = request.url_for('report_photo', report_id=report.id).path %}
+      <a href="{{ photo_url }}" class="photo-link">
+        <img src="{{ photo_url }}" alt="Open the original photo for {{ report.reference }}" loading="lazy">
+      </a>
+      {% elif photo.status == "failed" %}
+      <p class="photo-status">The attachment could not be downloaded or validated.</p>
+      {% endif %}
+      {% if photo.observation %}
+      <p class="field-caption">AI photo observation</p>
+      <p class="description" dir="auto">{{ photo.observation }}</p>
+      {% endif %}
+    </section>
+    {% endif %}
   </section>
 
   <div class="report-actions">

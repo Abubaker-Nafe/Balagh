@@ -97,7 +97,10 @@ class DemoChat:
     def button(self, action):
         with self.sessions() as session:
             job = session.scalar(
-                select(TelegramJob).order_by(TelegramJob.id.desc()).limit(1)
+                select(TelegramJob)
+                .where(TelegramJob.kind == "message")
+                .order_by(TelegramJob.id.desc())
+                .limit(1)
             )
             assert job is not None
             rows = job.payload["reply_markup"]["inline_keyboard"]
@@ -108,9 +111,12 @@ class DemoChat:
             if button["callback_data"].startswith(action + ":")
         )
 
-    def enter_description(self, category="water"):
+    def enter_category(self, category="water"):
         assert self.post(self.message(text="/start")).status_code == 200
         assert self.post(self.callback(self.button(category))).status_code == 200
+
+    def enter_description(self, category="water"):
+        self.enter_category(category)
         description = {"roads": "حفرة في الطريق", "water": "تسرب مياه عند مدخل الشارع"}
         assert self.post(self.message(text=description[category])).status_code == 200
 

@@ -386,6 +386,20 @@ button { cursor: pointer; }
 }
 .report-meta dd { margin-top: .25rem; font-size: .85rem; overflow-wrap: anywhere; }
 .coordinates { font-variant-numeric: tabular-nums; }
+.photo-evidence { margin-top: 1.3rem; padding-top: 1.1rem; border-top: 1px solid var(--border); }
+.photo-heading { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; justify-content: space-between; }
+.photo-heading h3 { margin: 0; font-size: .95rem; }
+.photo-link { display: block; margin: .75rem 0; border-radius: .5rem; }
+.photo-link img {
+  display: block;
+  width: 100%;
+  max-height: 26rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: #f7f9f6;
+  object-fit: contain;
+}
+.photo-status { margin-top: .55rem; color: var(--muted); font-size: .85rem; }
 .routing-status, .receipt-panel {
   display: flex;
   flex-wrap: wrap;

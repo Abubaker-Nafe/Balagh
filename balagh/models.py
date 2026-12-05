@@ -8,6 +8,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Index,
+    LargeBinary,
     String,
     UniqueConstraint,
     func,
@@ -70,7 +71,9 @@ class Draft(Base):
     __tablename__ = "report_drafts"
     __table_args__ = (
         CheckConstraint(
-            "state IN ('category', 'description', 'location', 'confirm', 'submitted')"
+            "state IN ('category', 'description', 'transcribing', 'voice_review', "
+            "'voice_failed', 'location', 'confirm', 'submitted')",
+            name="report_drafts_state_check",
         ),
         Index(
             "one_open_draft_per_chat",
@@ -86,6 +89,9 @@ class Draft(Base):
     version: Mapped[int] = mapped_column(default=1)
     category: Mapped[str | None] = mapped_column(String(32))
     description: Mapped[str | None] = mapped_column(String(1000))
+    voice_file_id: Mapped[str | None] = mapped_column(String(512))
+    transcript: Mapped[str | None] = mapped_column(String(1000))
+    photo_file_id: Mapped[str | None] = mapped_column(String(512))
     latitude: Mapped[float | None] = mapped_column(Float(53))
     longitude: Mapped[float | None] = mapped_column(Float(53))
 
@@ -136,10 +142,23 @@ class ReportEvent(Base):
     )
 
 
+class ReportPhoto(Base):
+    __tablename__ = "report_photos"
+
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id"), primary_key=True)
+    telegram_file_id: Mapped[str | None] = mapped_column(String(512))
+    jpeg_bytes: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    observation: Mapped[str | None] = mapped_column(String(1000))
+
+
 class TelegramJob(Base):
     __tablename__ = "telegram_jobs"
     __table_args__ = (
         CheckConstraint("state IN ('pending', 'sending', 'sent', 'failed')"),
+        CheckConstraint(
+            "kind IN ('message', 'transcribe', 'observe_photo')",
+            name="telegram_job_kind",
+        ),
         Index("telegram_job_schedule", "state", "run_at"),
     )
 
@@ -149,6 +168,9 @@ class TelegramJob(Base):
         BigInteger, ForeignKey("reports.id"), index=True
     )
     payload: Mapped[dict] = mapped_column(JSONB)
+    kind: Mapped[str] = mapped_column(
+        String(16), default="message", server_default="message"
+    )
     state: Mapped[str] = mapped_column(
         String(16), default="pending", server_default="pending"
     )

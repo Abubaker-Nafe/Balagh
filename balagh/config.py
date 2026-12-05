@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_webhook_secret: SecretStr = SecretStr("")
     telegram_test_chat_ids: str = ""
+    groq_api_key: SecretStr = SecretStr("")
+    groq_asr_model: str = "whisper-large-v3"
+    groq_vision_model: str = "qwen/qwen3.8-27b"
 
     def test_chat_ids(self) -> frozenset[int]:
         return frozenset(

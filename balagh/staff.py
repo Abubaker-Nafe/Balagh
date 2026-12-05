@@ -5,7 +5,7 @@ from typing import Annotated
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from balagh.models import (
     Department,
     Report,
     ReportEvent,
+    ReportPhoto,
     StaffUser,
     TelegramJob,
 )
@@ -176,6 +177,15 @@ def report_detail(
     receipt = session.scalar(
         select(TelegramJob.state).where(TelegramJob.event_key == f"receipt:{report.id}")
     )
+    photo = session.execute(
+        select(
+            ReportPhoto.jpeg_bytes.is_not(None).label("stored"),
+            ReportPhoto.observation,
+            TelegramJob.state.label("status"),
+        )
+        .join(TelegramJob, TelegramJob.report_id == ReportPhoto.report_id)
+        .where(ReportPhoto.report_id == report.id, TelegramJob.kind == "observe_photo")
+    ).one_or_none()
     return templates.TemplateResponse(
         request,
         "report.html",
@@ -188,7 +198,24 @@ def report_detail(
             },
             "history": history,
             "receipt": receipt,
+            "photo": photo,
         },
+    )
+
+
+@router.get("/reports/{report_id}/photo", name="report_photo")
+def report_photo(session: DatabaseSession, reviewer: Reviewer, report_id: int):
+    jpeg = session.scalar(
+        select(ReportPhoto.jpeg_bytes)
+        .join(Report, Report.id == ReportPhoto.report_id)
+        .where(
+            Report.id == report_id, Report.municipality_id == reviewer.municipality_id
+        )
+    )
+    if jpeg is None:
+        raise HTTPException(status_code=404, detail="Photo not available.")
+    return Response(
+        jpeg, media_type="image/jpeg", headers={"X-Content-Type-Options": "nosniff"}
     )
 
 
