@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Staff sign-in · Balagh{% endblock %}
+{% block content %}
+<section class="sign-in-panel" aria-labelledby="sign-in-title">
+  {{ brand('/') }}
+  <div class="sign-in-fields">
+    <h1 id="sign-in-title">Staff sign-in</h1>
+    {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/staff/login">
+      <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+      <div class="form-field">
+        <label for="username">Username</label>
+        <input id="username" name="username" maxlength="80" autocomplete="username" required>
+      </div>
+      <div class="form-field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" maxlength="256" autocomplete="current-password" required>
+      </div>
+      <button type="submit" class="primary-button">Sign in <span aria-hidden="true">→</span></button>
+    </form>
+  </div>
+</section>
+<img class="sign-in-photo" src="/static/civic-street.webp" width="1122" height="1402" alt="">
+{% endblock %}

@@ -1,0 +1,24 @@
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    database_url: str
+    staff_session_secret: SecretStr = SecretStr("")
+    staff_secure_cookie: bool = True
+    demo_reviewer_username: str = ""
+    demo_reviewer_password: SecretStr = SecretStr("")
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_webhook_secret: SecretStr = SecretStr("")
+    telegram_test_chat_ids: str = ""
+
+    def test_chat_ids(self) -> frozenset[int]:
+        return frozenset(
+            int(chat_id)
+            for chat_id in self.telegram_test_chat_ids.split(",")
+            if chat_id.strip()
+        )

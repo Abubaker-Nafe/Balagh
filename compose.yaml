@@ -1,0 +1,61 @@
+x-balagh: &balagh
+  build: .
+  image: balagh:local
+  env_file: .env
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: balagh
+      POSTGRES_DB: balagh
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${BALAGH_DB_PORT:-55432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "balagh", "-d", "balagh"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *balagh
+    command: ["sh", "-c", "alembic upgrade head && python -m balagh seed-reviewer"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *balagh
+    environment:
+      STAFF_SECURE_COOKIE: ${STAFF_SECURE_COOKIE:-true}
+    ports:
+      - "127.0.0.1:${BALAGH_PORT:-8000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  worker:
+    <<: *balagh
+    command: ["python", "-m", "balagh.worker"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    command: ["tunnel", "--no-autoupdate", "--url", "http://api:8000"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
