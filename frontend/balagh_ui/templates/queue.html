@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Report queue · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading queue-heading">
+  <h1>Report queue</h1>
+  <dl class="queue-metrics" aria-label="Reports in this view">
+    <div class="metric">
+      <dt>Reports</dt>
+      <dd>{{ reports|length }}</dd>
+    </div>
+    <div class="metric">
+      <dt>Assigned</dt>
+      <dd>{{ routed_count }}</dd>
+    </div>
+    <div class="metric">
+      <dt>Unassigned</dt>
+      <dd>{{ reports|length - routed_count }}</dd>
+    </div>
+  </dl>
+</header>
+
+<nav class="category-filter" aria-label="Filter report categories">
+  <a href="/staff"{% if category is none %} aria-current="page"{% endif %}>All reports</a>
+  {% for code in categories %}
+  <a href="/staff?category={{ code }}"{% if category == code %} aria-current="page"{% endif %}>{{ code|capitalize }}</a>
+  {% endfor %}
+</nav>
+
+<div class="category-grid">
+  {% for card in cards %}
+  <section class="panel category-card" id="{{ card.code }}" aria-labelledby="{{ card.code }}-heading">
+    <header class="category-header category-{{ card.code }}">
+      <h2 id="{{ card.code }}-heading">{{ card.code|capitalize }}</h2>
+      <span class="open-count">{{ card.open_count }} open</span>
+    </header>
+    {% if card.reports %}
+    <ul class="category-reports">
+      {% for report, department in card.reports %}
+      <li class="queue-report">
+        <div class="queue-report-heading">
+          <div class="report-identity">
+            <a class="report-link" href="/staff/reports/{{ report.id }}">{{ report.reference }}</a>
+            <time datetime="{{ report.created_at.isoformat() }}">{{ report.created_at.strftime("%d %b, %H:%M %Z") }}</time>
+          </div>
+          {% if report.repaired_at %}
+          <span class="status-chip status-sent">Repair completed</span>
+          {% endif %}
+        </div>
+        <p class="report-summary" dir="auto">{{ report.description|truncate(150) }}</p>
+        <dl class="queue-report-fields">
+          <div>
+            <dt>Department</dt>
+            <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
+          </div>
+          <div>
+            <dt>Official priority</dt>
+            <dd>{{ priority_tag(report.priority) }}</dd>
+          </div>
+        </dl>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="queue-empty">No {{ card.code }} reports yet.</p>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

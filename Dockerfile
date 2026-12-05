@@ -1,11 +1,20 @@
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+ARG BALAGH_BUILD_EMBEDDINGS=false
+ENV FASTEMBED_CACHE_PATH=/opt/balagh/embeddings
 WORKDIR /app
 COPY pyproject.toml alembic.ini ./
-COPY balagh ./balagh
-COPY migrations ./migrations
-RUN pip install --no-cache-dir . && useradd --system --no-create-home balagh
+COPY backend ./backend
+COPY frontend ./frontend
+RUN useradd --system --no-create-home balagh \
+    && if [ "$BALAGH_BUILD_EMBEDDINGS" = "true" ]; then \
+        pip install --no-cache-dir '.[embeddings]' \
+        && python -c 'from balagh.triage.embeddings import FastEmbedProvider; FastEmbedProvider(download=True)' \
+        && chown -R balagh:balagh "$FASTEMBED_CACHE_PATH"; \
+    else \
+        pip install --no-cache-dir .; \
+    fi
 
 USER balagh
 EXPOSE 8000

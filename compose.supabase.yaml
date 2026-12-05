@@ -1,0 +1,16 @@
+services:
+  db:
+    profiles: ["local-db"]
+
+  migrate:
+    depends_on: !reset {}
+    command: ["sh", "-c", "python -m balagh prepare-supabase && alembic upgrade head && python -m balagh seed-reviewer"]
+    environment: &supabase
+      DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in .env}
+      DATABASE_SCHEMA: balagh
+
+  api:
+    environment: *supabase
+
+  worker:
+    environment: *supabase

@@ -40,12 +40,9 @@ def csrf(response):
 def sign_in(client):
     token = csrf(client.get("/staff/login"))
     credentials = {"username": "reviewer", "password": PASSWORD, "csrf_token": token}
-    assert (
-        client.post(
-            "/staff/login", data=credentials, follow_redirects=False
-        ).status_code
-        == 303
-    )
+    response = client.post("/staff/login", data=credentials, follow_redirects=False)
+    assert response.status_code == 303
+    return response
 
 
 def routing_target(sessions):
@@ -101,7 +98,7 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
     sign_in(client)
     chat.submit("roads")
     chat.submit("water")
-    with sessions() as session:
+    with sessions.begin() as session:
         reports = session.execute(
             select(Report, Department.code).join(
                 Department, Report.department_id == Department.id
@@ -112,15 +109,44 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
             "water": "water",
         }
         references = {report.category: report.reference for report, _ in reports}
+        by_category = {report.category: report for report, _ in reports}
+        water_report = by_category["water"]
+        water_report.department_id = by_category["roads"].department_id
+        water_report.repaired_at = water_report.created_at
     all_reports = client.get("/staff")
     roads = client.get("/staff", params={"category": "roads"})
     water = client.get("/staff", params={"category": "water"})
     assert all_reports.status_code == roads.status_code == water.status_code == 200
     assert all(reference in all_reports.text for reference in references.values())
+    for category, count in [("roads", 1), ("water", 0)]:
+        card = all_reports.text.split(f'id="{category}"', 1)[1].split("</section>", 1)[
+            0
+        ]
+        assert references[category] in card
+        assert f'class="open-count">{count} open' in card
+        assert ("Repair completed" in card) == (category == "water")
     assert references["roads"] in roads.text and references["water"] not in roads.text
     assert references["water"] in water.text and references["roads"] not in water.text
     assert 'href="/staff?category=water" aria-current="page"' in water.text
     assert client.get("/staff", params={"category": "unknown"}).status_code == 422
+
+
+@pytest.mark.parametrize("page", ["queue", "report"])
+def test_guest_sign_in_returns_to_the_requested_staff_page(
+    chat, client, sessions, page
+):
+    seed_staff(sessions)
+    chat.submit()
+    report_id, _, _ = routing_target(sessions)
+    path = "/staff?category=water" if page == "queue" else f"/staff/reports/{report_id}"
+
+    login = client.get(path)
+    assert login.history[0].status_code == 303
+    assert login.url.path == "/staff/login" and login.status_code == 200
+    assert sign_in(client).headers["location"] == path
+
+    resumed = client.get(path)
+    assert resumed.status_code == 200 and f"BLG-{report_id:06d}" in resumed.text
 
 
 @pytest.mark.parametrize(
@@ -135,9 +161,12 @@ def test_anonymous_and_out_of_scope_staff_cannot_read_or_route(
     if role:
         seed_staff(sessions, role=role, municipality=municipality)
         sign_in(client)
-    assert client.get("/staff").status_code == status
-    assert client.get("/staff", params={"category": "water"}).status_code == status
-    assert client.get(f"/staff/reports/{report_id}").status_code == status
+    pages = ["/staff", "/staff?category=water", f"/staff/reports/{report_id}"]
+    for page in pages:
+        response = client.get(page, follow_redirects=False)
+        assert response.status_code == (303 if role is None else status)
+        if role is None:
+            assert response.headers["location"] == "/staff/login"
     assert (
         client.post(
             f"/staff/reports/{report_id}/route",

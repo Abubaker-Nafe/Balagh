@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}{{ report.reference }} · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading report-heading">
+  <a class="back-link" href="/staff"><span aria-hidden="true">←</span> Report queue</a>
+  <div class="detail-title">
+    <h1>{{ report.reference }}</h1>
+    <span class="category-chip category-{{ report.category }}">{{ report.category|capitalize }}</span>
+  </div>
+</header>
+
+<dl class="report-overview panel" aria-label="Current report status">
+  <div>
+    <dt>Department</dt>
+    <dd{% if not report.department_id %} class="department-open"{% endif %}>{{ department_names.get(report.department_id, "Unassigned") }}</dd>
+  </div>
+  <div>
+    <dt>Official priority</dt>
+    <dd>{{ priority_tag(report.priority) }}</dd>
+  </div>
+  <div>
+    <dt>Received</dt>
+    <dd>
+      <time class="report-datetime" datetime="{{ report.created_at.isoformat() }}">
+        <span>{{ report.created_at.strftime("%d %b %Y") }}</span>
+        <span>{{ report.created_at.strftime("%H:%M %Z") }}</span>
+      </time>
+    </dd>
+  </div>
+  <div>
+    <dt>Telegram receipt</dt>
+    <dd><span class="status-chip status-{{ receipt or 'unavailable' }}">{{ receipt|capitalize if receipt else "Unavailable" }}</span></dd>
+  </div>
+</dl>
+
+<nav class="report-nav" aria-label="Report sections">
+  <a href="#report-details">Report</a>
+  <a href="#triage">Triage</a>
+  {% if triage.analysis or triage.duplicates %}<a href="#duplicates">Duplicates</a>{% endif %}
+  <a href="#routing">Routing</a>
+  <a href="#audit">Audit</a>
+</nav>
+
+<div class="report-grid">
+  <div class="report-main">
+    <section id="report-details" class="panel detail-panel report-details" aria-labelledby="report-details-title">
+      <h2 id="report-details-title">Submitted report</h2>
+      <p class="field-caption">Confirmed description</p>
+      <p class="description" dir="auto">{{ report.description }}</p>
+      <dl class="report-meta">
+        <div>
+          <dt>Issue pin</dt>
+          <dd class="coordinates" dir="ltr">{{ "%.6f"|format(report.latitude) }}, {{ "%.6f"|format(report.longitude) }}</dd>
+        </div>
+        {% if report.repaired_at %}
+        <div>
+          <dt>Repair completed</dt>
+          <dd><time datetime="{{ report.repaired_at.isoformat() }}">{{ report.repaired_at.strftime("%d %b %Y, %H:%M %Z") }}</time></dd>
+        </div>
+        {% endif %}
+      </dl>
+      {% if photo %}
+      <section class="photo-evidence" aria-labelledby="photo-title">
+        <div class="section-heading">
+          <h3 id="photo-title">Attached photo</h3>
+          <span class="status-chip status-{{ photo.status }}">
+            {{ {"pending": "Analysis queued", "sending": "Processing", "sent": "Analyzed", "failed": "Analysis unavailable"}[photo.status] }}
+          </span>
+        </div>
+        <div class="photo-layout">
+          {% if photo.stored %}
+          {% set photo_url = request.url_for('report_photo', report_id=report.id).path %}
+          <a href="{{ photo_url }}" class="photo-link" aria-label="View the original photo for {{ report.reference }}">
+            <img src="{{ photo_url }}" alt="Submitted photo for {{ report.reference }}" loading="lazy">
+          </a>
+          {% elif photo.status == "failed" %}
+          <p class="section-message">The attachment could not be downloaded or validated.</p>
+          {% endif %}
+          {% if photo.observation %}
+          <div class="photo-observation">
+            <p class="field-caption">AI photo observation</p>
+            <p class="description" dir="auto">{{ photo.observation }}</p>
+          </div>
+          {% endif %}
+        </div>
+      </section>
+      {% endif %}
+    </section>
+
+    {% include "triage.html" %}
+  </div>
+
+  <div class="report-sidebar">
+    <section id="routing" class="panel detail-panel" aria-labelledby="routing-title">
+      <h2 id="routing-title">Manual routing</h2>
+      <form action="/staff/reports/{{ report.id }}/route" method="post">
+        {{ review_fields(report.version, request.session.csrf_token) }}
+        <div class="form-field">
+          <label for="department_id">Department</label>
+          <select name="department_id" id="department_id" required>
+            <option value="">Choose a department</option>
+            {% for department in departments %}
+            <option value="{{ department.id }}"{% if department.id == report.department_id %} selected{% endif %}>{{ department.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="secondary-button">Save routing</button>
+      </form>
+    </section>
+
+    <section id="audit" class="panel detail-panel audit-panel" aria-labelledby="audit-title">
+      <h2 id="audit-title">Audit history</h2>
+      <ol class="history">
+        {% for event, actor in history|reverse %}
+        <li>
+          {% if event.action == "routed" %}
+          <strong>{{ department_names.get(event.previous_department_id, "Unassigned") }} → {{ department_names.get(event.new_department_id, "Unassigned") }}</strong>
+          <p>by {{ actor }}</p>
+          {% elif event.analysis_id %}
+          <strong>{{ {"triage_auto_approved": "Suggestion automatically approved", "triage_accepted": "Suggestion accepted", "triage_edited": "Suggestion edited", "triage_dismissed": "Suggestion dismissed"}[event.action] }}</strong>
+          <p>by {{ actor or "Balagh" }} · Analysis {{ event.analysis_id }}</p>
+          {% if event.previous_department_id != event.new_department_id %}
+          <p>Department {{ department_names.get(event.previous_department_id, "Unassigned") }} → {{ department_names.get(event.new_department_id, "Unassigned") }}</p>
+          {% endif %}
+          {% if event.previous_priority != event.new_priority %}
+          <p>Priority {{ event.previous_priority|capitalize if event.previous_priority else "Awaiting review" }} → {{ event.new_priority|capitalize }}</p>
+          {% endif %}
+          {% elif event.action == "demo_seeded" %}
+          <strong>Demo report added</strong>
+          <p>Synthetic walkthrough fixture</p>
+          {% else %}
+          <strong>Report submitted</strong>
+          <p>via Telegram{% if event.new_department_id %} · Assigned to {{ department_names.get(event.new_department_id) }} by category{% endif %}</p>
+          {% endif %}
+          <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+  </div>
+</div>
+{% endblock %}

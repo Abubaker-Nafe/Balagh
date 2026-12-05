@@ -16,7 +16,9 @@ from balagh.models import (
 
 def receipts(session):
     return session.scalars(
-        select(TelegramJob).where(TelegramJob.report_id.is_not(None))
+        select(TelegramJob).where(
+            TelegramJob.report_id.is_not(None), TelegramJob.kind == "message"
+        )
     ).all()
 
 
