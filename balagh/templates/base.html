@@ -1,0 +1,44 @@
+{% macro brand(href) -%}
+<a class="brand" href="{{ href }}">
+  <span class="brand-mark" aria-hidden="true"><span></span></span>
+  <span class="brand-name">Balagh<small>Municipal staff</small></span>
+</a>
+{%- endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Balagh{% endblock %}</title>
+  <link rel="stylesheet" href="/static/staff.css?v=2">
+</head>
+<body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
+  {% if reviewer %}
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+  <div class="workspace">
+    <aside class="sidebar" aria-label="Staff workspace">
+      {{ brand('/staff') }}
+      <nav class="sidebar-nav" aria-label="Staff navigation">
+        <a href="/staff" aria-current="{{ 'page' if request.url.path == '/staff' else 'location' }}">
+          <span class="queue-icon" aria-hidden="true"></span>
+          Report queue
+        </a>
+      </nav>
+      <div class="staff-account">
+        <span class="account-initial" aria-hidden="true">{{ reviewer.username[:1]|upper }}</span>
+        <div class="account-details">
+          <strong>{{ reviewer.username }}</strong>
+        </div>
+        <form action="/staff/logout" method="post">
+          <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+          <button type="submit" class="sign-out">Sign out</button>
+        </form>
+      </div>
+    </aside>
+  {% endif %}
+  <main id="main-content" class="{{ 'workspace-main' if reviewer else 'sign-in-layout' }}">
+    {% block content %}{% endblock %}
+  </main>
+  {% if reviewer %}</div>{% endif %}
+</body>
+</html>
