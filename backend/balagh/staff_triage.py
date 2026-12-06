@@ -24,7 +24,7 @@ from balagh.staff import (
     scoped_report,
     verify_csrf,
 )
-from balagh.triage.duplicates import separate_after_repair
+from balagh.triage.duplicates import separate_after_resolution
 from balagh.triage.store import latest_triage_job
 
 router = APIRouter(prefix="/staff/reports")
@@ -180,10 +180,10 @@ def decide_duplicate(
     if candidate is None:
         raise HTTPException(status_code=404, detail="Duplicate candidate not found.")
     match = scoped_report(session, reviewer, matched_id)
-    if separate_after_repair(match, report):
+    if separate_after_resolution(match, report):
         raise HTTPException(
             status_code=409,
-            detail="The earlier issue was repaired before this report was submitted.",
+            detail="The earlier report was closed or repaired before this report was submitted.",
         )
 
     first_id, second_id = sorted((report.id, match.id))

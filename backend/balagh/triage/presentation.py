@@ -10,7 +10,7 @@ from balagh.models import (
     StaffUser,
     TriageAnalysis,
 )
-from balagh.triage.store import latest_triage_job
+from balagh.triage.store import latest_triage_job, unresolved_at
 
 
 def triage_context(session: Session, report: Report) -> dict:
@@ -58,7 +58,7 @@ def triage_context(session: Session, report: Report) -> dict:
             DuplicateCandidate.analysis_id == analysis.job_id,
             Report.municipality_id == report.municipality_id,
             Report.id.not_in(decided_ids),
-            or_(Report.repaired_at.is_(None), Report.repaired_at > report.created_at),
+            unresolved_at(report.created_at),
         )
         .order_by(DuplicateCandidate.score.desc(), Report.id.desc())
     ).all()

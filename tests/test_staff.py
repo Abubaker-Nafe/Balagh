@@ -112,7 +112,7 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
         by_category = {report.category: report for report, _ in reports}
         water_report = by_category["water"]
         water_report.department_id = by_category["roads"].department_id
-        water_report.repaired_at = water_report.created_at
+        water_report.status = "in_progress"
     all_reports = client.get("/staff")
     roads = client.get("/staff", params={"category": "roads"})
     water = client.get("/staff", params={"category": "water"})
@@ -124,7 +124,7 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
         ]
         assert references[category] in card
         assert f'class="open-count">{count} open' in card
-        assert ("Repair completed" in card) == (category == "water")
+        assert f'class="progress-count">{int(category == "water")} in progress' in card
     assert references["roads"] in roads.text and references["water"] not in roads.text
     assert references["water"] in water.text and references["roads"] not in water.text
     assert 'href="/staff?category=water" aria-current="page"' in water.text
@@ -161,7 +161,12 @@ def test_anonymous_and_out_of_scope_staff_cannot_read_or_route(
     if role:
         seed_staff(sessions, role=role, municipality=municipality)
         sign_in(client)
-    pages = ["/staff", "/staff?category=water", f"/staff/reports/{report_id}"]
+    pages = [
+        "/staff",
+        "/staff?category=water",
+        "/staff/history",
+        f"/staff/reports/{report_id}",
+    ]
     for page in pages:
         response = client.get(page, follow_redirects=False)
         assert response.status_code == (303 if role is None else status)
@@ -175,6 +180,13 @@ def test_anonymous_and_out_of_scope_staff_cannot_read_or_route(
                 "version": 1,
                 "department_id": department_id,
             },
+        ).status_code
+        == status
+    )
+    assert (
+        client.post(
+            f"/staff/reports/{report_id}/status",
+            data={"csrf_token": "invalid", "status_version": 1, "status": "closed"},
         ).status_code
         == status
     )

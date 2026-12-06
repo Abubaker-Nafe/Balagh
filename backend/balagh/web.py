@@ -20,6 +20,7 @@ from balagh.models import DEMO_MUNICIPALITY, Municipality
 from balagh.staff import DatabaseSession
 from balagh.staff import router as staff_router
 from balagh.staff_triage import router as staff_triage_router
+from balagh.staff_workflow import router as staff_workflow_router
 from balagh_ui import STATIC_DIR
 
 logger = getLogger("uvicorn.error")
@@ -71,6 +72,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         name="static",
     )
     app.include_router(staff_router)
+    app.include_router(staff_workflow_router)
     app.include_router(staff_triage_router)
 
     @app.middleware("http")

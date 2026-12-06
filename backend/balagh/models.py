@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -19,6 +20,12 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 DEMO_MUNICIPALITY = "demo"
 PRIORITIES = ("low", "medium", "high", "critical")
+ReportStatus = Literal["open", "in_progress", "closed"]
+REPORT_STATUS_LABELS: dict[ReportStatus, str] = {
+    "open": "Open",
+    "in_progress": "In progress",
+    "closed": "Closed",
+}
 
 
 class Base(DeclarativeBase):
@@ -108,7 +115,22 @@ class Report(Base):
             "priority IN ('low', 'medium', 'high', 'critical')", name="report_priority"
         ),
         CheckConstraint("repaired_at >= created_at", name="report_repair_time"),
+        CheckConstraint(
+            "status IN ('open', 'in_progress', 'closed')", name="report_status"
+        ),
+        CheckConstraint(
+            "(status = 'closed') = (closed_at IS NOT NULL) "
+            "AND (closed_at IS NULL OR closed_at >= created_at)",
+            name="report_close_time",
+        ),
         Index("report_queue_scope", "municipality_id", "created_at"),
+        Index(
+            "report_history_scope",
+            "municipality_id",
+            "closed_at",
+            "id",
+            postgresql_where=text("status = 'closed'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -120,6 +142,9 @@ class Report(Base):
     longitude: Mapped[float] = mapped_column(Float(53))
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     priority: Mapped[str | None] = mapped_column(String(16))
+    status: Mapped[ReportStatus] = mapped_column(String(16), server_default="open")
+    status_version: Mapped[int] = mapped_column(server_default="1")
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     repaired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(default=1)
     created_at: Mapped[datetime] = mapped_column(
@@ -146,6 +171,8 @@ class ReportEvent(Base):
     new_department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     previous_priority: Mapped[str | None] = mapped_column(String(16))
     new_priority: Mapped[str | None] = mapped_column(String(16))
+    previous_status: Mapped[ReportStatus | None] = mapped_column(String(16))
+    new_status: Mapped[ReportStatus | None] = mapped_column(String(16))
     analysis_id: Mapped[int | None] = mapped_column(
         ForeignKey("triage_analyses.job_id"), unique=True
     )

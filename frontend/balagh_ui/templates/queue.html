@@ -5,7 +5,7 @@
   <h1>Report queue</h1>
   <dl class="queue-metrics" aria-label="Reports in this view">
     <div class="metric">
-      <dt>Reports</dt>
+      <dt>Active reports</dt>
       <dd>{{ reports|length }}</dd>
     </div>
     <div class="metric">
@@ -31,7 +31,10 @@
   <section class="panel category-card" id="{{ card.code }}" aria-labelledby="{{ card.code }}-heading">
     <header class="category-header category-{{ card.code }}">
       <h2 id="{{ card.code }}-heading">{{ card.code|capitalize }}</h2>
-      <span class="open-count">{{ card.open_count }} open</span>
+      <div class="category-counts">
+        <span class="open-count">{{ card.open_count }} open</span>
+        <span class="progress-count">{{ card.in_progress_count }} in progress</span>
+      </div>
     </header>
     {% if card.reports %}
     <ul class="category-reports">
@@ -42,9 +45,7 @@
             <a class="report-link" href="/staff/reports/{{ report.id }}">{{ report.reference }}</a>
             <time datetime="{{ report.created_at.isoformat() }}">{{ report.created_at.strftime("%d %b, %H:%M %Z") }}</time>
           </div>
-          {% if report.repaired_at %}
-          <span class="status-chip status-sent">Repair completed</span>
-          {% endif %}
+          {{ report_status_tag(report.status) }}
         </div>
         <p class="report-summary" dir="auto">{{ report.description|truncate(150) }}</p>
         <dl class="queue-report-fields">
@@ -61,7 +62,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="queue-empty">No {{ card.code }} reports yet.</p>
+    <p class="queue-empty">No active {{ card.code }} reports.</p>
     {% endif %}
   </section>
   {% endfor %}
