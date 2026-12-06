@@ -1,5 +1,6 @@
 from secrets import compare_digest, token_urlsafe
 from typing import Annotated
+from urllib.parse import urlencode
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
@@ -13,6 +14,7 @@ from balagh.intake import CATEGORIES
 from balagh.models import (
     DEMO_MUNICIPALITY,
     PRIORITIES,
+    REPORT_STATUS_LABELS,
     Department,
     Report,
     ReportEvent,
@@ -25,6 +27,7 @@ from balagh_ui import TEMPLATES_DIR
 
 router = APIRouter(prefix="/staff")
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
+templates.env.globals["report_status_labels"] = REPORT_STATUS_LABELS
 password_hasher = PasswordHasher()
 
 
@@ -65,6 +68,17 @@ def get_page_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
     category = request.query_params.get("category")
     if destination == request.url_for("staff_queue").path and category in CATEGORIES:
         destination += f"?category={category}"
+    elif destination == request.url_for("staff_history").path:
+        filters = urlencode(
+            [
+                (key, value)
+                for key, value in request.query_params.items()
+                if key in ("category", "description", "date_from", "date_to")
+                and 0 < len(value) <= 250
+            ]
+        )
+        if filters:
+            destination += f"?{filters}"
     request.session["staff_return_to"] = destination
     raise HTTPException(
         status_code=303, headers={"Location": request.url_for("staff_login").path}
@@ -158,6 +172,20 @@ def logout(request: Request, csrf_token: Annotated[str, Form()]):
     return RedirectResponse(request.url_for("staff_login").path, status_code=303)
 
 
+def report_listing(reviewer: StaffUser):
+    return (
+        select(Report, Department.name)
+        .outerjoin(
+            Department,
+            and_(
+                Department.id == Report.department_id,
+                Department.municipality_id == Report.municipality_id,
+            ),
+        )
+        .where(Report.municipality_id == reviewer.municipality_id)
+    )
+
+
 @router.get("", name="staff_queue")
 def staff_queue(
     request: Request,
@@ -168,15 +196,8 @@ def staff_queue(
     if category is not None and category not in CATEGORIES:
         raise HTTPException(status_code=422, detail="Choose a report category.")
     query = (
-        select(Report, Department.name)
-        .outerjoin(
-            Department,
-            and_(
-                Department.id == Report.department_id,
-                Department.municipality_id == Report.municipality_id,
-            ),
-        )
-        .where(Report.municipality_id == reviewer.municipality_id)
+        report_listing(reviewer)
+        .where(Report.status != "closed")
         .order_by(
             Report.department_id.is_not(None),
             Report.created_at.desc(),
@@ -193,7 +214,10 @@ def staff_queue(
         {
             "code": code,
             "reports": entries,
-            "open_count": sum(report.repaired_at is None for report, _ in entries),
+            "open_count": sum(report.status == "open" for report, _ in entries),
+            "in_progress_count": sum(
+                report.status == "in_progress" for report, _ in entries
+            ),
         }
         for code, entries in reports_by_category.items()
         if category is None or code == category

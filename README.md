@@ -142,8 +142,14 @@ The seed command prints the four report references. Running it again prints the 
 1. Sign in and open **Repeated school leak**. After the worker finishes, expect **Automatically approved**, official priority **High**, department **Water**, and demo policy **v1.0 §3.1** with supporting evidence. Refresh and check that **Suggestion automatically approved** and the official priority change appear in the audit history.
 2. Submit a Roads report with a vague description such as “Please check the street” and a synthetic pin. Expect **Manual review** and official priority **Awaiting review**. **Edit suggestion** lets staff enter values and **Dismiss suggestion** records a dismissal.
 3. Under **Possible duplicates**, check that **Earlier school leak** is suggested with distance, time, and shared terms. Click **Link as same incident**. Refresh both reports and check that the link is shown on both pages and each report has its own reference and routing.
-4. Open **New leak after repair**. Expect **No possible duplicates found** for the matching report that has a completed repair. Open **Repaired leak** and check its **Repair completed** timestamp.
+4. Open **New leak after repair**. Expect **No possible duplicates found** for the matching report that has a completed repair. Find **Repaired leak** in **History** and check its **Repair completed** timestamp.
 5. Record the references, system approval, policy citation, and reviewer decisions in [PROGRESS.md](docs/PROGRESS.md). Use `tests/test_triage.py` and `tests/test_duplicates.py` to retest unsupported evidence, stale suggestions, worker recovery, and duplicate decisions.
+
+## Staff report status and History
+
+1. Open a report from **Report queue**, choose **In progress** in **Report status**, and select **Save status**. Check that the report remains in its category and the card's counts reflect the new status.
+2. Set the report to **Closed**. Open **History** beside **Report queue** and look for the same reference. Try its UTC closure date, category, and a phrase from its description in the filters.
+3. Reopen the report by setting it to **Open** or **In progress**. Check that it returns to the queue and review the transitions in **Audit history**.
 
 ## Phase 4 evaluation
 

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}History · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <h1>History</h1>
+</header>
+
+<form method="get" action="/staff/history" class="panel history-filters" aria-label="Filter closed reports">
+  <div class="history-filter-fields">
+    <div class="form-field">
+      <label for="date_from">Closed from (UTC)</label>
+      <input type="date" id="date_from" name="date_from" value="{{ date_from }}">
+    </div>
+    <div class="form-field">
+      <label for="date_to">Closed through (UTC)</label>
+      <input type="date" id="date_to" name="date_to" value="{{ date_to }}">
+    </div>
+    <div class="form-field">
+      <label for="category">Category</label>
+      <select id="category" name="category">
+        <option value="">All categories</option>
+        {% for code in categories %}
+        <option value="{{ code }}"{% if category == code %} selected{% endif %}>{{ code|capitalize }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-field">
+      <label for="description">Description contains</label>
+      <input type="search" id="description" name="description" maxlength="250" dir="auto" value="{{ description }}">
+    </div>
+  </div>
+  {% if error %}
+  <p class="history-filter-error" role="alert">{{ error }}</p>
+  {% endif %}
+  <div class="history-filter-actions">
+    <button class="primary-button" type="submit">Apply filters</button>
+    {% if filtered %}<a href="/staff/history">Clear filters</a>{% endif %}
+  </div>
+</form>
+
+{% if not error %}
+<section class="panel history-results" aria-labelledby="history-results-title">
+  <h2 id="history-results-title">{{ reports|length }} closed {{ "report" if reports|length == 1 else "reports" }}</h2>
+  {% if reports %}
+  <ul class="category-reports">
+    {% for report, department in reports %}
+    <li class="queue-report">
+      <div class="queue-report-heading">
+        <div class="report-identity">
+          <a class="report-link" href="/staff/reports/{{ report.id }}">{{ report.reference }}</a>
+          <time datetime="{{ report.closed_at.isoformat() }}">Closed {{ report.closed_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+        </div>
+        <span class="category-chip category-{{ report.category }}">{{ report.category|capitalize }}</span>
+      </div>
+      <p class="report-summary" dir="auto">{{ report.description|truncate(250) }}</p>
+      <dl class="queue-report-fields">
+        <div>
+          <dt>Department</dt>
+          <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
+        </div>
+        <div>
+          <dt>Official priority</dt>
+          <dd>{{ priority_tag(report.priority) }}</dd>
+        </div>
+      </dl>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="queue-empty">{{ "No closed reports match these filters." if filtered else "Closed reports will appear here." }}</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

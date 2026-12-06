@@ -90,6 +90,28 @@ def test_recurrence_after_completed_repair_stays_separate(chat, client, sessions
     )
 
 
+def test_matching_report_submitted_after_closure_stays_separate(chat, client, sessions):
+    seed_staff(sessions)
+    sign_in(client)
+    earlier_id = submit_report(chat, sessions)
+    path = f"/staff/reports/{earlier_id}"
+    response = client.post(
+        f"{path}/status",
+        data={
+            "csrf_token": csrf(client.get(path)),
+            "status_version": 1,
+            "status": "closed",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    later_id = submit_report(chat, sessions)
+    run_worker(sessions, FixtureEvidence())
+    with sessions() as session:
+        analysis_id = latest_result(session, later_id).job_id
+        assert session.get(DuplicateCandidate, (analysis_id, earlier_id)) is None
+
+
 def test_dismissal_is_saved_and_duplicate_action_cannot_be_replayed(
     chat, client, sessions
 ):

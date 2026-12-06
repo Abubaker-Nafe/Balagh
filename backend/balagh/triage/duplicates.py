@@ -37,8 +37,11 @@ class Candidate:
     semantic_similarity: float | None = None
 
 
-def separate_after_repair(earlier: Report, later: Report) -> bool:
-    return earlier.repaired_at is not None and earlier.repaired_at <= later.created_at
+def separate_after_resolution(earlier: Report, later: Report) -> bool:
+    return any(
+        timestamp is not None and timestamp <= later.created_at
+        for timestamp in (earlier.repaired_at, earlier.closed_at)
+    )
 
 
 def distance_meters(first: Report, second: Report) -> float:
@@ -65,7 +68,7 @@ def rank_candidates(
             or older.category != report.category
             or (older.created_at, older.id) >= (report.created_at, report.id)
             or age > MATCH_WINDOW
-            or separate_after_repair(older, report)
+            or separate_after_resolution(older, report)
         ):
             continue
         distance = distance_meters(report, older)

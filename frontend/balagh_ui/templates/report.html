@@ -2,10 +2,15 @@
 {% block title %}{{ report.reference }} · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading report-heading">
+  {% if report.status == "closed" %}
+  <a class="back-link" href="/staff/history"><span aria-hidden="true">←</span> History</a>
+  {% else %}
   <a class="back-link" href="/staff"><span aria-hidden="true">←</span> Report queue</a>
+  {% endif %}
   <div class="detail-title">
     <h1>{{ report.reference }}</h1>
     <span class="category-chip category-{{ report.category }}">{{ report.category|capitalize }}</span>
+    {{ report_status_tag(report.status) }}
   </div>
 </header>
 
@@ -35,6 +40,7 @@
 
 <nav class="report-nav" aria-label="Report sections">
   <a href="#report-details">Report</a>
+  <a href="#status">Status</a>
   <a href="#triage">Triage</a>
   {% if triage.analysis or triage.duplicates %}<a href="#duplicates">Duplicates</a>{% endif %}
   <a href="#routing">Routing</a>
@@ -91,6 +97,23 @@
   </div>
 
   <div class="report-sidebar">
+    <section id="status" class="panel detail-panel" aria-labelledby="status-title">
+      <h2 id="status-title">Report status</h2>
+      <form action="/staff/reports/{{ report.id }}/status" method="post">
+        <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+        <input name="status_version" type="hidden" value="{{ report.status_version }}">
+        <div class="form-field">
+          <label for="report-status">Status</label>
+          <select name="status" id="report-status">
+            {% for code, label in report_status_labels.items() %}
+            <option value="{{ code }}"{% if code == report.status %} selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="secondary-button" type="submit">Save status</button>
+      </form>
+    </section>
+
     <section id="routing" class="panel detail-panel" aria-labelledby="routing-title">
       <h2 id="routing-title">Manual routing</h2>
       <form action="/staff/reports/{{ report.id }}/route" method="post">
@@ -115,6 +138,9 @@
         <li>
           {% if event.action == "routed" %}
           <strong>{{ department_names.get(event.previous_department_id, "Unassigned") }} → {{ department_names.get(event.new_department_id, "Unassigned") }}</strong>
+          <p>by {{ actor }}</p>
+          {% elif event.action == "status_changed" %}
+          <strong>{{ report_status_labels[event.previous_status] }} → {{ report_status_labels[event.new_status] }}</strong>
           <p>by {{ actor }}</p>
           {% elif event.analysis_id %}
           <strong>{{ {"triage_auto_approved": "Suggestion automatically approved", "triage_accepted": "Suggestion accepted", "triage_edited": "Suggestion edited", "triage_dismissed": "Suggestion dismissed"}[event.action] }}</strong>

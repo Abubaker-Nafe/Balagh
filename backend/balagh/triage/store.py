@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from datetime import datetime
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
@@ -24,6 +25,13 @@ def latest_triage_job(session: Session, report_id: int) -> TelegramJob | None:
         .where(TelegramJob.report_id == report_id, TelegramJob.kind == "triage")
         .order_by(TelegramJob.id.desc())
         .limit(1)
+    )
+
+
+def unresolved_at(submitted_at: datetime):
+    return and_(
+        or_(Report.repaired_at.is_(None), Report.repaired_at > submitted_at),
+        or_(Report.closed_at.is_(None), Report.closed_at > submitted_at),
     )
 
 
@@ -58,7 +66,7 @@ def prepare_triage(session: Session, report_id: int) -> TriageInput:
                 Report.created_at < report.created_at,
                 and_(Report.created_at == report.created_at, Report.id < report.id),
             ),
-            or_(Report.repaired_at.is_(None), Report.repaired_at > report.created_at),
+            unresolved_at(report.created_at),
             Report.id.not_in(decided_matches),
         )
     ).all()
@@ -91,6 +99,9 @@ def save_triage(session: Session, job: TelegramJob, result: TriageResult) -> Non
 
     report = session.get_one(Report, job.report_id, with_for_update=True)
     if report.version != analysis.report_version:
+        return
+    if report.status == "closed":
+        analysis.review_reason = "The report was closed before automatic approval."
         return
     if report.priority is not None or report.department_id not in (
         None,

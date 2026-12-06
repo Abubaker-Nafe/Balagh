@@ -93,6 +93,8 @@ def seed_triage_demo(settings: Settings) -> None:
                         department_id=department,
                         created_at=received_at,
                         repaired_at=repaired_at,
+                        status="closed" if repaired_at else "open",
+                        closed_at=repaired_at,
                     )
                     session.add(report)
                     session.flush()
