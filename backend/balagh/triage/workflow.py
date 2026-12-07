@@ -13,6 +13,7 @@ from balagh.triage.evidence import (
     Excerpt,
     Observation,
     mentions_school,
+    photo_supports_school_blockage,
     report_excerpts,
     verify_observations,
 )
@@ -37,6 +38,7 @@ class TriageResult:
     review_reason: str | None
     observations: list[Observation]
     candidates: list[Candidate]
+    policy_snapshot: dict | None = None
 
 
 class TriageState(TypedDict, total=False):
@@ -46,6 +48,19 @@ class TriageState(TypedDict, total=False):
     policy_rule_id: int | None
     review_reason: str | None
     candidates: list[Candidate]
+
+
+def policy_snapshot(rule: PolicyRule) -> dict:
+    return {
+        "code": rule.code,
+        "category": rule.category,
+        "document": rule.document,
+        "version": rule.version,
+        "section": rule.section,
+        "title": rule.title,
+        "priority": rule.priority,
+        "conditions": list(rule.conditions),
+    }
 
 
 def select_policy(state: TriageState) -> dict:
@@ -85,6 +100,28 @@ def select_policy(state: TriageState) -> dict:
             "policy_rule_id": None,
             "review_reason": "The available evidence does not establish a priority rule.",
         }
+    if rule.priority in ("high", "critical"):
+        confirmed_facts = {
+            item.fact
+            for item in state["observations"]
+            if item.source == "description" and item.assessment == "present"
+        }
+        photo_conditions = set(rule.conditions) - confirmed_facts
+        if photo_conditions and (
+            photo_conditions != {"school_access_blocked"}
+            or not photo_supports_school_blockage(
+                state["report_input"].report.description,
+                state["observations"],
+                confirmed_facts.intersection(rule.conditions),
+            )
+        ):
+            return {
+                "policy_rule_id": None,
+                "review_reason": (
+                    "The photo does not establish that the blocked access and "
+                    "the reported issue are part of the same incident."
+                ),
+            }
     return {"policy_rule_id": rule.id, "review_reason": None}
 
 
@@ -131,11 +168,14 @@ class TriageWorkflow:
 
     def run(self, report_input: TriageInput) -> TriageResult:
         result = self._graph.invoke({"report_input": report_input})
+        policy_id = result["policy_rule_id"]
+        rule = next((rule for rule in report_input.rules if rule.id == policy_id), None)
         return TriageResult(
             report_input.report.version,
             report_input.department_id,
-            result["policy_rule_id"],
+            policy_id,
             result["review_reason"],
             result["observations"],
             result["candidates"],
+            policy_snapshot(rule) if rule is not None else None,
         )

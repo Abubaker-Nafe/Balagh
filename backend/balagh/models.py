@@ -20,6 +20,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 DEMO_MUNICIPALITY = "demo"
 PRIORITIES = ("low", "medium", "high", "critical")
+FINISHED_DRAFT_STATES = ("submitted", "expired")
 ReportStatus = Literal["open", "in_progress", "closed"]
 REPORT_STATUS_LABELS: dict[ReportStatus, str] = {
     "open": "Open",
@@ -57,13 +58,46 @@ class StaffUser(Base):
     username: Mapped[str] = mapped_column(String(80), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(String(32))
+    department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
+
+
+class StaffSession(Base):
+    __tablename__ = "staff_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    staff_id: Mapped[int] = mapped_column(ForeignKey("staff_users.id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MunicipalAudit(Base):
+    __tablename__ = "municipal_audit"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    municipality_id: Mapped[str] = mapped_column(ForeignKey("municipalities.id"), index=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("staff_users.id"))
+    action: Mapped[str] = mapped_column(String(32))
+    subject_id: Mapped[int] = mapped_column(BigInteger)
+    before: Mapped[dict] = mapped_column(JSONB)
+    after: Mapped[dict] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TelegramChat(Base):
     __tablename__ = "telegram_chats"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+
+
+class CitizenAccount(Base):
+    __tablename__ = "citizen_accounts"
+
+    telegram_user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("telegram_chats.id"), primary_key=True, autoincrement=False
+    )
+    locale: Mapped[str] = mapped_column(String(16), server_default="ar")
+    blocked: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class TelegramUpdate(Base):
@@ -80,14 +114,19 @@ class Draft(Base):
     __table_args__ = (
         CheckConstraint(
             "state IN ('category', 'description', 'transcribing', 'voice_review', "
-            "'voice_failed', 'location', 'confirm', 'submitted')",
+            "'voice_failed', 'location', 'confirm', 'submitted', 'expired')",
             name="report_drafts_state_check",
         ),
         Index(
             "one_open_draft_per_chat",
             "chat_id",
             unique=True,
-            postgresql_where=text("state <> 'submitted'"),
+            postgresql_where=text("state NOT IN ('submitted', 'expired')"),
+        ),
+        Index(
+            "idle_draft_schedule",
+            "expires_at",
+            postgresql_where=text("state NOT IN ('submitted', 'expired')"),
         ),
     )
 
@@ -102,6 +141,10 @@ class Draft(Base):
     photo_file_id: Mapped[str | None] = mapped_column(String(512))
     latitude: Mapped[float | None] = mapped_column(Float(53))
     longitude: Mapped[float | None] = mapped_column(Float(53))
+    expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("now() + interval '30 minutes'"),
+    )
+    cancel_requested: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class Report(Base):
@@ -141,6 +184,10 @@ class Report(Base):
     latitude: Mapped[float] = mapped_column(Float(53))
     longitude: Mapped[float] = mapped_column(Float(53))
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+    provisional_department_id: Mapped[int | None] = mapped_column(
+        ForeignKey("departments.id")
+    )
+    assignee_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"), index=True)
     priority: Mapped[str | None] = mapped_column(String(16))
     status: Mapped[ReportStatus] = mapped_column(String(16), server_default="open")
     status_version: Mapped[int] = mapped_column(server_default="1")
@@ -169,6 +216,9 @@ class ReportEvent(Base):
         ForeignKey("departments.id")
     )
     new_department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
+    previous_assignee_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"))
+    new_assignee_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"))
+    reason: Mapped[str | None] = mapped_column(String(250))
     previous_priority: Mapped[str | None] = mapped_column(String(16))
     new_priority: Mapped[str | None] = mapped_column(String(16))
     previous_status: Mapped[ReportStatus | None] = mapped_column(String(16))
@@ -214,6 +264,7 @@ class TelegramJob(Base):
         String(16), default="pending", server_default="pending"
     )
     attempts: Mapped[int] = mapped_column(default=0, server_default="0")
+    retry_from_attempt: Mapped[int] = mapped_column(default=0, server_default="0")
     run_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -221,6 +272,32 @@ class TelegramJob(Base):
     lease_token: Mapped[UUID | None]
     last_error: Mapped[str | None] = mapped_column(String(100))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TelegramDeliveryAttempt(Base):
+    __tablename__ = "telegram_delivery_attempts"
+    __table_args__ = (
+        CheckConstraint("attempt > 0", name="telegram_delivery_attempt_number"),
+        CheckConstraint(
+            "outcome IN ('sent', 'retry', 'failed', 'lease_expired')",
+            name="telegram_delivery_attempt_outcome",
+        ),
+    )
+
+    job_id: Mapped[int] = mapped_column(ForeignKey("telegram_jobs.id"), primary_key=True)
+    attempt: Mapped[int] = mapped_column(primary_key=True)
+    outcome: Mapped[str] = mapped_column(String(16))
+    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger)
+
+
+class TelegramDeliveryRetry(Base):
+    __tablename__ = "telegram_delivery_retries"
+
+    job_id: Mapped[int] = mapped_column(ForeignKey("telegram_jobs.id"), primary_key=True)
+    attempts_before: Mapped[int] = mapped_column(primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("staff_users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class PolicyRule(Base):
@@ -253,6 +330,7 @@ class TriageAnalysis(Base):
     report_version: Mapped[int]
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     policy_rule_id: Mapped[int | None] = mapped_column(ForeignKey("policy_rules.id"))
+    policy_snapshot: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     observations: Mapped[list[dict]] = mapped_column(JSONB)
     review_reason: Mapped[str | None] = mapped_column(String(200))
 

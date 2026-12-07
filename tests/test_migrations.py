@@ -1,0 +1,115 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from balagh.models import (
+    CitizenAccount,
+    Draft,
+    Report,
+    ReportEvent,
+    ReportPhoto,
+    TelegramJob,
+    TriageAnalysis,
+)
+
+
+def test_upgrade_from_0005_keeps_reports_drafts_jobs_and_approval_history(database_engine):
+    config = Config("alembic.ini")
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0005")
+
+    submitted_id, active_id = uuid4(), uuid4()
+    with database_engine.begin() as connection:
+        connection.execute(text("INSERT INTO telegram_chats (id) VALUES (123)"))
+        connection.execute(
+            text(
+                "INSERT INTO report_drafts (id, chat_id, state, version, description) "
+                "VALUES (:submitted, 123, 'submitted', 4, 'Legacy report'), "
+                "(:active, 123, 'description', 2, 'Unfinished description')"
+            ),
+            {"submitted": submitted_id, "active": active_id},
+        )
+        department_id = connection.scalar(
+            text("SELECT id FROM departments WHERE code = 'water'")
+        )
+        report_id = connection.scalar(
+            text(
+                "INSERT INTO reports (municipality_id, draft_id, category, description, "
+                "latitude, longitude, department_id, version, priority, status, closed_at) "
+                "VALUES ('demo', :draft, 'water', 'Legacy report', 31.5311, 35.095, "
+                ":department, 2, 'high', 'closed', now()) RETURNING id"
+            ),
+            {"draft": submitted_id, "department": department_id},
+        )
+        connection.execute(
+            text("INSERT INTO report_photos (report_id, jpeg_bytes) VALUES (:report, :photo)"),
+            {"report": report_id, "photo": b"legacy synthetic bytes"},
+        )
+        receipt_id = connection.scalar(
+            text(
+                "INSERT INTO telegram_jobs (event_key, report_id, payload, state, attempts) "
+                "VALUES ('receipt:legacy', :report, '{}', 'pending', 1) RETURNING id"
+            ),
+            {"report": report_id},
+        )
+        analysis_id = connection.scalar(
+            text(
+                "INSERT INTO telegram_jobs (event_key, report_id, kind, payload, state) "
+                "VALUES ('triage:legacy', :report, 'triage', '{}', 'sent') RETURNING id"
+            ),
+            {"report": report_id},
+        )
+        policy_id = connection.scalar(
+            text("SELECT id FROM policy_rules WHERE code = 'DEMO-WATER-SCHOOL'")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO triage_analyses (job_id, report_version, policy_rule_id, observations) "
+                "VALUES (:analysis, 1, :policy, '[]')"
+            ),
+            {"analysis": analysis_id, "policy": policy_id},
+        )
+        approval_id = connection.scalar(
+            text(
+                "INSERT INTO report_events (report_id, analysis_id, action, new_priority) "
+                "VALUES (:report, :analysis, 'triage_auto_approved', 'high') RETURNING id"
+            ),
+            {"report": report_id, "analysis": analysis_id},
+        )
+
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+        command.check(config)
+
+    with Session(database_engine) as session:
+        report = session.get_one(Report, report_id)
+        assert report.reference == f"BLG-{report_id:06d}"
+        assert (report.department_id, report.priority, report.status) == (
+            department_id, "high", "closed"
+        )
+        assert report.provisional_department_id is None and report.closed_at is not None
+        assert report.assignee_id is None
+        assert session.get_one(ReportPhoto, report_id).jpeg_bytes == b"legacy synthetic bytes"
+        draft = session.get_one(Draft, active_id)
+        assert (draft.state, draft.version) == ("description", 2)
+        assert draft.expires_at > datetime.now(UTC)
+        assert session.get_one(CitizenAccount, 123).locale == "ar"
+        receipt = session.get_one(TelegramJob, receipt_id)
+        assert (receipt.state, receipt.attempts) == ("pending", 1)
+        assert receipt.retry_from_attempt == 0
+        assert session.get_one(TriageAnalysis, analysis_id).policy_snapshot is None
+        approval = session.get_one(ReportEvent, approval_id)
+        assert approval.action == "triage_auto_approved" and approval.actor_id is None
+
+    # No new draft expiry or delivery records exist in this upgrade fixture.
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0005")
+        command.upgrade(config, "head")
+        command.check(config)

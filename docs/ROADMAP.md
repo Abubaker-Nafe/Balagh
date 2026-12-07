@@ -1,6 +1,6 @@
 # Balagh Implementation Plan
 
-This plan targets a ten-working-day graduation demo for the scope in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md). Days are estimates. A phase advances when its required checks pass. Track actual completion in [PROGRESS.md](PROGRESS.md).
+The graduation demo uses the scope in [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md). The pilot phases below address the [Proposal and SRS audit](../BALAGH_REQUIREMENTS_AUDIT.md). Work in approved batches and record actual completion in [PROGRESS.md](PROGRESS.md).
 
 | Phase | Target days | Demo milestone |
 | --- | --- | --- |
@@ -12,23 +12,23 @@ This plan targets a ten-working-day graduation demo for the scope in [PROJECT_CO
 
 ## How to use the checks
 
-The commands below are planned entry points for tests and scripts to add during the corresponding phase. Confirm the actual commands against the repo when implementing and record any change here. Run the current phase checks and `python -m pytest -q` for regression before closing each phase. Log manual checks separately with the environment and observed result. The Phase 1 receipt retry scenario covers demo notification recovery. For the full SRS pilot, FR-32–FR-36 trace to the notification integration tests and E2E-20 for retry, dead-letter, and manual recovery.
+Run each phase's targeted checks and `python -m pytest -q` for regression across the batch. Log manual checks separately with the environment and observed result. Continue independent work while manual checks or external approvals are pending. Mark a phase verified after all its required checks pass. Pilot notification integration covers FR-32–36 and E2E-20 for retry, dead-letter review, and manual recovery.
 
 ## Phase 1. Foundation and text intake
 
 1. **1.1** Scaffold FastAPI, PostgreSQL migrations, and pytest. Add a health endpoint and document local startup and configuration names. Set up Docker Compose and CI with a PostgreSQL test database. As soon as the health endpoint runs, try the [primary staging option](#deployment-options) and verify the host's TLS connection to PostgreSQL and ability to run a worker.
-2. **1.2** Persist a guided draft with category, description, and a pin for the issue. Show the summary before confirmation. Verify the Telegram webhook secret, deduplicate the incoming update, and enforce a unique draft nonce and current version at confirmation. In one transaction, save the report with the matching department when configured, record its initial audit event, finalize the draft, and enqueue the receipt and any configured post-submission jobs. Acknowledge the update after its state change or pending work is durable.
+2. **1.2** Persist a guided draft with category, description, and a pin for the issue. Show the summary before confirmation. Verify the Telegram webhook secret, deduplicate the incoming update, and enforce a unique draft nonce and current version at confirmation. In one transaction, save the report and provisional department, record its initial audit event, finalize the draft, and enqueue the receipt and any configured post-submission jobs. Acknowledge the update after its state change or pending work is durable.
 3. **1.3** Serve a staff queue with separate Roads and Water cards on the same page. Each card lists that category's active reports and shows Open and In progress counts. Give an authenticated reviewer access to both categories and their details. Let the reviewer correct a department with an audited decision.
 4. **1.4** Run the receipt job via the PostgreSQL worker with bounded retries and recovery of expired claims. A repeated confirmation gets the existing reference. An ambiguous Telegram send may deliver that reference twice. Use one receipt job per submission. Exercise live staging with a dedicated bot and known test accounts. Probe ASR with a staged Palestinian Arabic voice note when credentials are available and log the result or blocker for Phase 2.
 
 **Required automated check** `python -m pytest -q tests/test_health.py tests/test_intake.py tests/test_staff.py tests/test_worker.py`
 
 - CI starts PostgreSQL, applies the migrations, and passes the health and regression checks.
-- A valid confirmation creates one report with the selected category, pin, reference, and matching department when configured. Reports without a matching department stay visible as unassigned. A missing or invalid pin leaves the draft open. A stale confirmation cannot submit a changed draft.
+- A valid confirmation creates one report with the selected category, pin, reference, and provisional department when configured. Reports without a matching department stay visible as unassigned. A missing or invalid pin leaves the draft open. A stale confirmation cannot submit a changed draft.
 - Replaying the same update or processing two concurrent Confirm callbacks with distinct update IDs yields one report, one reference, and one receipt job. A crash after commit leaves the job recoverable. A failed transaction leaves the draft available for retry.
 - The authorized reviewer can filter by category and correct a department with AI disabled. Reports stay in their submitted category cards after a department correction. Signed-out users opening the staff queue or a report page sign in and return to the requested page. Out-of-scope reads and unauthorized decisions are denied.
 
-**Required walkthrough** Follow the [live Telegram steps and expected results](../README.md#live-telegram-walkthrough). Confirm a text report with a pin while the worker is stopped. Verify the assigned department and queue filter, restart the worker, and match the receipt to the staff view. Verify a reviewer correction with AI disabled. Record the host, webhook response timing, worker recovery, and any remaining remote-host checks. Use the local HTTPS tunnel if hosted setup is pending.
+**Required walkthrough** Follow the [live Telegram steps and expected results](../README.md#live-telegram-walkthrough). Confirm a text report with a pin while the worker is stopped. Verify provisional routing and the queue filter, restart the worker, and match the receipt to the staff view. Verify a reviewer correction with AI disabled. Record the host, webhook response timing, worker recovery, and any remaining remote-host checks.
 
 ## Phase 2. Voice and photo intake
 
@@ -53,16 +53,16 @@ The commands below are planned entry points for tests and scripts to add during 
 1. **3.1** Reuse the category-to-department mapping from intake and seed a small set of versioned demo priority rules with explicit conditions and document section or page references.
 2. **3.2** Keep the LangGraph workflow small. Extract observations from confirmed text and any available photo description, look up the applicable rules before proposing priority, and derive department from the mapped category. Check that the evidence supports the rule's conditions. Show the versioned citation and supporting observations. Withhold unsupported priority suggestions and flag conflicts for manual review.
 3. **3.3** Rank possible duplicates by location, time, and normalized text. Show the reason for each match. Let staff record a same-incident link or dismissal while preserving both reports and their current workflow states.
-4. **3.4** Approve supported suggestions automatically. Persist the analysis, official fields, and system audit record together. Hold uncertain suggestions for review and reject stale decisions. Let staff start triage once on older reports without a job.
+4. **3.4** Persist recommendations for staff review and validate freshness when staff decide. Apply can change the official fields and record the acting reviewer in one transaction. Let staff start triage once on older reports without a job.
 
 **Required automated check** `python -m pytest -q tests/test_triage.py tests/test_duplicates.py`
 
 - A known report yields the configured department and a priority whose conditions are supported by the cited observations and policy version.
 - Missing or conflicting evidence, or a real policy citation whose conditions are unmet, leads to manual review. Include a school mention that falls short of the escalation rule.
 - A true duplicate can be linked by staff without changing either report's workflow state. A same-location recurrence after a completed repair stays a separate incident. Recorded links and dismissals persist.
-- A supported suggestion becomes official with one system audit record. A stale suggestion cannot change official fields. An interrupted job can be retried without duplicating approvals or overwriting a reviewer correction. Completed analysis cannot be run again from the staff page.
+- An authorized Apply records one staff decision and updates official values. Dismiss preserves official values. Stale forms and worker retries preserve staff decisions.
 
-**Required walkthrough** Follow the [live triage walkthrough](../README.md#live-triage-walkthrough). Verify automatic approval of a supported priority, manual review when evidence is insufficient, and a duplicate and repair recurrence. Refresh and confirm the decisions, audit records, and continued visibility of both reports.
+**Required walkthrough** Follow the [live triage walkthrough](../README.md#live-triage-walkthrough). Verify the pending recommendation, staff decision, manual review for insufficient evidence, and duplicate and repair recurrence. Refresh and confirm the decisions, audit records, and continued visibility of both reports.
 
 ## Phase 4. AI evaluation
 
@@ -79,7 +79,11 @@ The commands below are planned entry points for tests and scripts to add during 
 
 ## Phase 5. Deployment and demo
 
-**Depends on** Phase 4 verified and a hosting environment ready for the Telegram webhook, FastAPI service, and worker.
+**D1. Staff approval** Restore pending routing and priority recommendations under FR-42 and FR-64. Verify provisional category placement, Apply, Dismiss, staff attribution, concurrent and stale decisions, and authorization in the fixture tests and [local preview](../README.md#local-batch-walkthrough).
+
+**D2. Evidence grounding** Require photo evidence used to elevate priority under SRS §8.4.3 to support the same incident. F17 must abstain and explain the evidence gap. F03 must remain a cited, pending High. Run the fixed regressions and the local preview. Preserve the original evaluation results.
+
+**D3. Hosted rehearsal** Deferred while implementation continues locally. Depends on D1 and D2 and explicit approval of the host and live actions.
 
 1. **5.1** Reuse Phase 1's Docker and CI setup. Deploy the API with staff view and the worker to the verified demo host. Apply migrations, seed the sample policies, use a dedicated bot, and confirm that media storage is private.
 2. **5.2** Rehearse an Arabic voice report with a photo and pin, then a repeated report for the same incident. Show the policy citation and the recorded staff decisions. Prepare the staged evaluation results for the presentation.
@@ -107,6 +111,30 @@ Hosting terms checked on 2026-12-04. These are hosting estimates. Confirm accoun
 | **Oracle Cloud Always Free VM** | Free hosted alternative if a suitable instance is available in the account's home region. Run Compose and configure HTTPS. Verify image architecture and capacity during setup. Oracle can reclaim idle free instances. [Always Free compute](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) |
 | **DigitalOcean Basic Droplet** | Paid fallback if the free hosted options fail. A 1 GiB Droplet is $6/month before any extras. Run the API and worker together on the VM with PostgreSQL and media on Supabase. Test memory headroom in staging. The 2 GiB option is $12/month. Two always-on Render services start at $14/month for compute. [DigitalOcean pricing](https://www.digitalocean.com/pricing/droplets), [Render pricing](https://render.com/pricing), [Render free limits](https://render.com/docs/free) |
 
-## Follow-on releases
+## Municipal pilot
 
-Revisit written locations, assignment through resolution, citizen tracking and status updates, public municipal Q&A, the remaining pilot categories, maps, exports, and management analytics after verifying the triage demo and agreeing the next release scope.
+Use the audit matrix for the requirements that span multiple phases. Complete independent local work while the hosted rehearsal or a product decision is pending.
+
+Batch 2 exercised the role policy, Admin account and department forms, citizen menu, status notifications, and Admin retries using the existing staff pages. The scoped assignment form requires an official department and a reason. P5 and P8A add the acceptance precondition and operational targets. The pilot SPA and versioned API contract remain open. See the [batch results](PROGRESS.md#batch-2-verification).
+
+| Phase | Dependencies and acceptance |
+| --- | --- |
+| P1. Staff identity and authorization | Confirm the pilot API and UI scope. Verify revocable sessions, Employee, Head, and Admin permissions, department isolation, one department card on scoped queues, and audited account edits. FR-40, FR-45, Table 3.1, N-08. |
+| P2. Categories and targets | Use P1 administration to configure all four categories, valid department mappings, and targets. Exercise inactive categories, rejected foreign mappings, and legacy report references. FR-5, FR-46–47, FR-50. |
+| P3. Citizen identity and draft recovery | Complete the citizen account, permissions, and menu work alongside the persisted draft slice. Verify expiry, cancellation confirmation, replay, and resume after restart. Connect My Reports and Q&A in P9 and P14. FR-2–4, FR-13, FR-16–17, E2E-6, N-06. |
+| P4. Notification delivery | Extend transactional delivery to pilot events and verify the attempt ledger, backoff, dead letters and Admin retry. FR-32–36, E2E-20. Admin recovery depends on P1. |
+| P5. Submission, review, and information requests | Use P1–P4. Confirm Employee request authority, then verify review, acceptance, rejection, information replies, paused deadlines, and typed non-response closure. FR-15, FR-18–20, FR-23–25, FR-29, FR-31, E2E-5/21. |
+| P6. Private media and intake | Use P3 and P4 and the approved audio policy. Verify up to three validated images, protected storage and signed access, ASR edit, and fallback. FR-9 and FR-41, E2E-1–3. |
+| P7. Location and clarification | Use P3, P5, and P6. Verify written locations, one location clarification, two detail questions, and saved unclear reports outside the active queue. FR-10, FR-14, FR-18, E2E-4. |
+| P8A. Assignments and work start | Use P1, P2, and P5. Verify authorized assignment, reasoned reassignment, preserved targets, and denied colleague or department access. FR-21–22, FR-40–41, E2E-8–9, N-01–03. |
+| P8B. Resolution and closure | Use P4, P6, and P8A. Verify evidence requirements, Head/Admin verification, typed closure, notices, and reasoned reopening. FR-19–20, FR-26–28, FR-41, E2E-10–11. |
+| P9. Citizen tracking | Use P3, P5–P6, and P8B. Verify own reports, HTTPS one-time tokens, public history, feedback, and own reopening requests. FR-2–3, FR-28, FR-37–39, E2E-7/11, N-04/05/07/12. |
+| P10. AI jobs and re-analysis | Use D1, P1, P4, and P6. Verify per-agent persistence, bounded retries, partial restart recovery, and preserved decisions across new analysis versions. FR-59–62, E2E-12–13, NFR-9. |
+| P11. Advisory triage | Use D2, P2, P7, P8A, and P10. Verify category checks, cited priority, Critical escalation, provider evidence, and feature toggles. FR-41–44, FR-48–50, FR-63–64. |
+| P12. Pilot duplicates | Use P4–P5, P7–P10 and agreed matching settings. Verify the configurable search, independent embedding fallback, reviewer decisions, typed closure, notices, and recurrence. FR-19 and FR-30, E2E-14/22. |
+| P13. Municipal Knowledge Base | Use P1, P6 and P10 and approved public/internal source scopes. Verify durable PDF/text/Markdown ingestion, vector metadata, version activation and upload permissions. FR-55–57, N-09. |
+| P14. Scoped retrieval and citizen Q&A | Use P3, P11, and P13. Verify source citations, active versions, PUBLIC-only retrieval, abstention, INTERNAL denial, and preservation of the report draft. FR-3, FR-58, E2E-15–18. |
+| P15. Management views | Use P2, P8B, P9, P10, and P12. Verify scoped workload, overdue and escalation, maps and hotspots, job and notification health, and accurate exports. FR-40, FR-43–44, FR-51. |
+| P16. Analytics Agent | Use P1, P13, and P15. Verify approved read-only tools, explicit filters and limits, numeric results, and rejection and audit of write or out-of-scope requests. FR-52–54, E2E-19, N-10–11. |
+| P17. Operational readiness | Verify the pilot under seeded load, provider and job failures, privacy and accessibility checks, and backup restore. NFR-1–18. Close the notification delivery target when an approved representative sample supports it. |
+| P18. Pilot acceptance and rollout | Complete exact-revision CI, functional and permission tests, hosted drills with approval, the as-built SRS, and mentor sign-off. Confirm release actions before deploying or changing live data. SRS §15.6 and §16. |

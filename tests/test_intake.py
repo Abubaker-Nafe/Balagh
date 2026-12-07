@@ -1,17 +1,25 @@
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
 
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from balagh import intake
 from balagh.models import (
+    CitizenAccount,
     Department,
     Draft,
     Report,
     ReportEvent,
+    TelegramChat,
     TelegramJob,
     TelegramUpdate,
 )
+from balagh.web import create_app
+from balagh.worker import deliver_next
+from test_worker import FakeTelegram
 
 
 def receipts(session):
@@ -37,10 +45,11 @@ def test_requires_summary_confirmation_and_commits_one_report(chat, sessions):
         )
         assert (report.latitude, report.longitude) == (31.5311, 35.0950)
         assert session.get(Draft, report.draft_id).state == "submitted"
-        assert session.get(Department, report.department_id).code == "water"
+        assert report.department_id is None
+        assert session.get(Department, report.provisional_department_id).code == "water"
         event = session.scalars(select(ReportEvent)).one()
         assert event.action == "submitted"
-        assert event.new_department_id == report.department_id
+        assert event.new_department_id is None
         (job,) = receipts(session)
         assert report.reference in job.payload["text"]
         assert job.state == "pending"
@@ -59,7 +68,7 @@ def test_missing_department_keeps_the_report_available_for_manual_routing(
     with sessions() as session:
         report = session.scalars(select(Report)).one()
         assert report.category == "water"
-        assert report.department_id is None
+        assert report.department_id is None and report.provisional_department_id is None
         assert session.scalars(select(ReportEvent)).one().new_department_id is None
         (receipt,) = receipts(session)
         assert receipt.report_id == report.id and receipt.state == "pending"
@@ -75,6 +84,109 @@ def test_missing_or_invalid_pin_leaves_the_draft_open(chat, sessions):
     with sessions() as session:
         assert session.scalars(select(Draft)).one().state == "location"
         assert session.scalar(select(Report)) is None
+
+
+def test_resume_survives_a_new_app_and_cancel_requires_confirmation(
+    chat, sessions, settings
+):
+    original_button = chat.confirmation()
+    with TestClient(create_app(settings), raise_server_exceptions=False) as restarted_app:
+        resumed = replace(chat, client=restarted_app)
+        assert resumed.post(resumed.message(text="/start")).status_code == 200
+        assert resumed.post(resumed.callback(resumed.button("resume_draft"))).status_code == 200
+        assert resumed.button("confirm") == original_button
+
+        assert resumed.post(resumed.message(text="/cancel")).status_code == 200
+        canceled = resumed.button("cancel_draft")
+        with sessions() as session:
+            draft = session.scalars(select(Draft)).one()
+            assert draft.state == "confirm" and draft.cancel_requested
+
+        assert resumed.post(resumed.callback(resumed.button("resume_draft"))).status_code == 200
+        assert "قديم" in resumed.post(resumed.callback(canceled)).json()["text"]
+        assert resumed.post(resumed.message(text="/cancel")).status_code == 200
+        assert resumed.post(resumed.callback(resumed.button("cancel_draft"))).status_code == 200
+    with sessions() as session:
+        assert session.scalar(select(Draft)) is None
+        assert session.scalar(select(Report)) is None
+        assert receipts(session) == []
+
+
+def test_expired_draft_can_be_replaced_and_old_confirmation_cannot_create_report(
+    chat, sessions
+):
+    old_button = chat.confirmation()
+    with sessions.begin() as session:
+        draft = session.scalars(select(Draft)).one()
+        draft.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        old_id = draft.id
+    assert chat.post(chat.message(text="/start")).status_code == 200
+    assert "قديم" in chat.post(chat.callback(old_button)).json()["text"]
+    assert chat.post(chat.callback("menu:new")).status_code == 200
+    assert chat.button("water").split(":")[1] != old_id.hex
+    with sessions() as session:
+        assert session.get_one(Draft, old_id).state == "expired"
+        assert session.scalar(select(Report)) is None
+        assert session.scalar(
+            select(TelegramJob).where(TelegramJob.event_key == f"draft-expired:{old_id.hex}")
+        ) is not None
+
+
+def test_worker_expires_draft_at_deadline_and_sends_one_notice(chat, sessions):
+    chat.enter_description()
+    now = datetime.now(UTC)
+    with sessions.begin() as session:
+        draft = session.scalars(select(Draft)).one()
+        draft_id = draft.id
+        draft.expires_at = now + timedelta(seconds=1)
+        assert not intake.expire_next_idle_draft(session, now)
+        assert draft.state == "location"
+        draft.expires_at = now
+    sender = FakeTelegram()
+    for _ in range(12):
+        if not deliver_next(sessions, sender):
+            break
+    assert sum("انتهت مهلة" in entry["text"] for entry in sender.deliveries) == 1
+    assert not deliver_next(sessions, sender)
+    with sessions() as session:
+        assert session.get_one(Draft, draft_id).state == "expired"
+
+
+def test_citizen_menu_preserves_private_identity_draft_and_report_scope(chat, sessions):
+    chat.submit()
+    chat.submit("roads")
+    chat.confirmation()
+    with sessions.begin() as session:
+        first, other = session.scalars(select(Report).order_by(Report.id)).all()
+        first_ref, foreign_ref = first.reference, other.reference
+        session.add(TelegramChat(id=1122))
+        session.flush()
+        session.get_one(Draft, other.draft_id).chat_id = 1122
+        draft = session.scalar(select(Draft).where(Draft.state == "confirm"))
+        active_id, active_version = draft.id, draft.version
+    start = chat.message(text="/start")
+    start["message"]["from"]["language_code"] = "ar-SA"
+    assert chat.post(start).status_code == 200
+    with sessions() as session:
+        menu = session.scalar(select(TelegramJob).order_by(TelegramJob.id.desc()).limit(1))
+        assert {
+            entry["callback_data"] for row in menu.payload["reply_markup"]["inline_keyboard"]
+            for entry in row if entry["callback_data"].startswith("menu:")
+        } == {"menu:new", "menu:reports", "menu:ask", "menu:website", "menu:help", "menu:cancel"}
+        assert session.scalars(select(CitizenAccount)).one().locale == "ar-SA"
+    assert chat.post(chat.callback("menu:reports")).status_code == 200
+    with sessions() as session:
+        listing = session.scalar(select(TelegramJob).order_by(TelegramJob.id.desc()).limit(1))
+        assert first_ref in listing.payload["text"] and foreign_ref not in listing.payload["text"]
+        assert session.get_one(Draft, active_id).version == active_version
+    with sessions.begin() as session:
+        session.scalars(select(CitizenAccount)).one().blocked = True
+        jobs_before = session.scalars(select(TelegramJob.id)).all()
+    assert chat.post(chat.callback(f"confirm:{active_id.hex}:{active_version}")).status_code == 200
+    assert chat.post(chat.callback("menu:reports")).status_code == 200
+    with sessions() as session:
+        assert set(session.scalars(select(TelegramJob.id))) == set(jobs_before)
+        assert len(session.scalars(select(Report)).all()) == 2
 
 
 def test_retry_of_same_update_does_not_create_another_report(chat, sessions):

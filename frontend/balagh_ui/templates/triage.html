@@ -3,12 +3,13 @@
     <h2 id="triage-title">Triage suggestions</h2>
     <div class="section-tools">
       {% if triage.job %}
-      <span class="status-chip status-{{ 'pending' if triage.analysis and not triage.decision and (not triage.current or triage.analysis.review_reason) else triage.job.state }}">
-        {% if triage.decision and triage.decision.action == "triage_auto_approved" %}Automatically approved
-        {% elif triage.decision %}Reviewed
+      <span class="status-chip status-{{ 'pending' if triage.analysis and not triage.decision else triage.job.state }}">
+        {% if triage.decision and triage.decision.action == "triage_auto_approved" %}Earlier system approval
+        {% elif triage.decision and triage.decision.action == "triage_dismissed" %}Dismissed
+        {% elif triage.decision %}Applied by staff
         {% elif triage.analysis and not triage.current %}Outdated
         {% elif triage.analysis and triage.analysis.review_reason %}Manual review
-        {% else %}{{ {"pending": "Queued", "sending": "Analyzing", "sent": "Ready for review", "failed": "Analysis unavailable"}[triage.job.state] }}
+        {% else %}{{ {"pending": "Queued", "sending": "Analyzing", "sent": "Pending review", "failed": "Analysis unavailable"}[triage.job.state] }}
         {% endif %}
       </span>
       {% endif %}
@@ -43,7 +44,7 @@
   {% endif %}
 
   {% if triage.analysis.observations %}
-  <div class="observation-groups" aria-label="Supporting observations" role="group">
+  <div class="observation-groups" aria-label="Evidence observations" role="group">
     {% for source, observations in triage.analysis.observations|groupby("source") %}
     <div class="observation-source">
       <h3 class="field-caption">{{ "Confirmed description" if source == "description" else "AI photo observation" }}</h3>
@@ -69,11 +70,14 @@
   <div class="review-controls">
     <form class="triage-actions" action="{{ decision_url }}" method="post">
       {{ review_fields(report.version, request.session.csrf_token) }}
-      <button name="decision" value="accept" class="primary-button" type="submit">Accept suggestion</button>
+      {% if triage.can_apply %}
+      <button name="decision" value="accept" class="primary-button" type="submit">{{ "Apply suggestion" if triage.policy else "Apply suggested department" }}</button>
+      {% endif %}
       <button name="decision" value="dismiss" class="quiet-button" type="submit">Dismiss suggestion</button>
     </form>
+    {% if staff_can(reviewer, "route") %}
     <details class="edit-suggestion">
-      <summary>Edit suggestion</summary>
+      <summary>Set values manually</summary>
       <form action="{{ decision_url }}" method="post">
         {{ review_fields(report.version, request.session.csrf_token) }}
         <div class="triage-fields">
@@ -82,7 +86,9 @@
             <select id="triage-department" name="department_id">
               <option value="">Keep current department</option>
               {% for department in departments %}
-              <option value="{{ department.id }}"{% if department.id == triage.analysis.department_id %} selected{% endif %}>{{ department.name }}</option>
+              {% if reviewer.role != "head" or department.id == reviewer.department_id %}
+              <option value="{{ department.id }}">{{ department.name }}</option>
+              {% endif %}
               {% endfor %}
             </select>
           </div>
@@ -91,7 +97,7 @@
             <select id="triage-priority" name="priority">
               <option value="">Keep current priority</option>
               {% for priority in priorities %}
-              <option value="{{ priority }}"{% if triage.policy and priority == triage.policy.priority %} selected{% endif %}>{{ priority|capitalize }}</option>
+              <option value="{{ priority }}">{{ priority|capitalize }}</option>
               {% endfor %}
             </select>
           </div>
@@ -99,6 +105,7 @@
         <button name="decision" value="edit" class="secondary-button" type="submit">Save edited values</button>
       </form>
     </details>
+    {% endif %}
   </div>
   {% endif %}
   {% endif %}
@@ -117,17 +124,19 @@
         {% if candidate.semantic_similarity is not none %} · Semantic similarity {{ "%.2f"|format(candidate.semantic_similarity) }}{% endif %}
       </p>
       <p class="duplicate-description" dir="auto">{{ match.description|truncate(180) }}</p>
+      {% if staff_can(reviewer, "decide_duplicate") %}
       <form class="triage-actions" action="/staff/reports/{{ report.id }}/triage/{{ triage.analysis.job_id }}/duplicates/{{ match.id }}" method="post">
         {{ review_fields(report.version, request.session.csrf_token) }}
         <button name="outcome" value="linked" class="secondary-button" type="submit">Link as same incident</button>
         <button name="outcome" value="dismissed" class="quiet-button" type="submit">Dismiss candidate</button>
       </form>
+      {% endif %}
     </li>
     {% endfor %}
     {% for decision, match, actor in triage.duplicates %}
     <li>
       <a href="/staff/reports/{{ match.id }}" class="report-link">{{ match.reference }}</a>
-      <p class="duplicate-reason">{{ "Linked as same incident" if decision.outcome == "linked" else "Candidate dismissed" }} by {{ actor }} · <time datetime="{{ decision.created_at.isoformat() }}">{{ decision.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time></p>
+      <p class="duplicate-reason">{{ "Linked as same incident" if decision.outcome == "linked" else "Candidate dismissed" }}{% if staff_can(reviewer, "audit") %} by {{ actor }}{% endif %} · <time datetime="{{ decision.created_at.isoformat() }}">{{ decision.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time></p>
     </li>
     {% endfor %}
   </ul>

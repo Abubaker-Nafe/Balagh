@@ -52,8 +52,10 @@ class TelegramClient:
             f"Telegram unavailable or returned an invalid response ({code})"
         )
 
-    def send_message(self, payload: dict[str, Any]) -> None:
-        self.call("sendMessage", payload)
+    def send_message(self, payload: dict[str, Any]) -> int | None:
+        result = self.call("sendMessage", payload)
+        message_id = result.get("message_id") if isinstance(result, dict) else None
+        return message_id if type(message_id) is int and message_id > 0 else None
 
     def download_file(self, file_id: str, limit: int) -> bytes:
         file = self.call("getFile", {"file_id": file_id})

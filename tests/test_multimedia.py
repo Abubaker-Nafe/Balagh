@@ -165,6 +165,7 @@ def test_late_transcript_cannot_mutate_the_changed_draft(
     def delayed_transcript(audio):
         if cancel:
             assert chat.post(chat.message(text="/cancel")).status_code == 200
+            assert chat.post(chat.callback(chat.button("cancel_draft"))).status_code == 200
             chat.enter_category("roads")
         else:
             assert chat.post(chat.message(text=CORRECTED)).status_code == 200
@@ -320,7 +321,7 @@ def test_failed_photo_job_leaves_manual_routing_available(
         client.post(f"{path}/route", data=route, follow_redirects=False).status_code
         == 303
     )
-    assert "Water → Roads" in client.get(path).text
+    assert "Unassigned → Roads" in client.get(path).text
 
 
 def test_vision_retry_uses_the_stored_original(chat, sessions, media, monkeypatch):

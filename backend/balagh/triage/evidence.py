@@ -74,6 +74,27 @@ _UNCERTAIN = (
     "unclear",
     "appears",
 )
+_ENGLISH_SCHOOL_NAMES = re.compile(r"\b((?:[A-Z][\w'-]* +){1,4})School\b")
+_SCHOOL_NAMES_AFTER_LOCATION = re.compile(
+    r"\b(?:at|by|near|outside|marked|called|named|of) (?:the )?"
+    r"([a-z][a-z0-9]*(?: [a-z][a-z0-9]*){0,2}) school\b"
+)
+_SCHOOL_ENTRANCES = (
+    "the school entrance", "the school gate", "entrance to the school",
+    "مدخل المدرسة", "بوابة المدرسة",
+)
+_LOCATION_QUALIFIERS = (
+    "at", "of", "near", "by", "next to", "عند", "قرب", "بجانب", "في",
+)
+_CAUSE_PHRASES = ("because of", "due to", "blocked by", "obstructed by", "بسبب", "نتيجة")
+_BLOCKAGE_VERBS = ("blocks", "is blocking", "obstructs", "يغلق", "يسد", "بتسد", "تسد")
+_ISSUE_PHRASES = {
+    "road_damage": ("pothole", "a pothole", "the pothole", "road damage", "حفرة", "الحفرة"),
+    "water_leak": (
+        "water leak", "a water leak", "the water leak", "the leak", "leaking water",
+        "تسرب مياه", "تسرب المياه", "التسرب",
+    ),
+}
 
 
 def normalize_text(value: str) -> str:
@@ -236,3 +257,67 @@ def verify_observations(
 
 def mentions_school(excerpts: list[Excerpt]) -> bool:
     return any(mentions(normalize_text(excerpt.text), _SCHOOLS) for excerpt in excerpts)
+
+
+def school_names(value: str) -> set[str]:
+    names = {
+        normalize_text(name).removeprefix("the ")
+        for name in _ENGLISH_SCHOOL_NAMES.findall(value)
+    }
+    names.update(_SCHOOL_NAMES_AFTER_LOCATION.findall(normalize_text(value)))
+    return names - {"a", "an", "the"}
+
+
+def has_unqualified_school_access(value: str) -> bool:
+    normalized = normalize_text(value)
+    return any(
+        mentions(normalized, (entrance,))
+        and not mentions(
+            normalized, tuple(f"{entrance} {word}" for word in _LOCATION_QUALIFIERS)
+        )
+        for entrance in _SCHOOL_ENTRANCES
+    )
+
+
+def same_school_access(description: str, photo: str) -> bool:
+    description_names = school_names(description)
+    photo_names = school_names(photo)
+    if description_names or photo_names:
+        return len(description_names) == 1 and description_names == photo_names
+    return has_unqualified_school_access(description) and has_unqualified_school_access(photo)
+
+
+def starts_with_issue(text: str, issues: tuple[str, ...]) -> bool:
+    return any(f"{text} ".startswith(f"{normalize_text(issue)} ") for issue in issues)
+
+
+def photo_links_blockage_to_issue(photo: str, issues: tuple[str, ...]) -> bool:
+    text = normalize_text(photo)
+    for marker in _CAUSE_PHRASES:
+        effect, separator, cause = text.partition(f" {normalize_text(marker)} ")
+        if separator and mentions(effect, _BLOCKED) and starts_with_issue(cause, issues):
+            return True
+    for verb in _BLOCKAGE_VERBS:
+        cause, separator, effect = text.partition(f" {normalize_text(verb)} ")
+        if separator and starts_with_issue(cause, issues) and mentions(effect, _ACCESS):
+            return True
+    return False
+
+
+def photo_supports_school_blockage(
+    description: str, observations: list[Observation], confirmed_facts: set[str]
+) -> bool:
+    issue_phrases = tuple(
+        phrase
+        for fact, phrases in _ISSUE_PHRASES.items()
+        if fact in confirmed_facts
+        for phrase in phrases
+    )
+    return any(
+        item.source == "photo"
+        and item.fact == "school_access_blocked"
+        and item.assessment == "present"
+        and same_school_access(description, item.quote)
+        and photo_links_blockage_to_issue(item.quote, issue_phrases)
+        for item in observations
+    )

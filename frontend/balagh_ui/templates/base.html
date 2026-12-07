@@ -20,7 +20,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Balagh{% endblock %}</title>
-  <link rel="stylesheet" href="/static/staff.css?v=5">
+  <link rel="stylesheet" href="/static/staff.css?v=6">
 </head>
 <body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
   {% if reviewer %}
@@ -37,6 +37,11 @@
           <span class="history-icon" aria-hidden="true"></span>
           History
         </a>
+        {% if staff_can(reviewer, "administer") %}
+        <a href="/staff/notifications"{% if request.url.path == '/staff/notifications' %} aria-current="page"{% endif %}>Notifications</a>
+        <a href="/staff/accounts">Staff accounts</a>
+        {% if reviewer.municipality_id == "demo" %}<a href="/staff/citizens">Citizen access</a>{% endif %}
+        {% endif %}
       </nav>
       <div class="staff-account">
         <span class="account-initial" aria-hidden="true">{{ reviewer.username[:1]|upper }}</span>

@@ -1,3 +1,4 @@
+import pytest
 from sqlalchemy import select
 
 from balagh.models import PolicyRule
@@ -58,6 +59,29 @@ def test_evidence_variants_use_the_same_rules_with_separate_photo_evidence():
     )
     assert result.text_and_photo.rule == "DEMO-WATER-LEAK"
     assert result.lexical_duplicates == result.hybrid_duplicates == []
+
+
+@pytest.mark.parametrize(
+    ("case_id", "incident", "expected_priority"),
+    [("F03", "road_damage", "high"), ("F17", "water_leak", None)],
+)
+def test_photo_priority_requires_same_incident(case_id, incident, expected_priority):
+    case = next(case for case in load_corpus().final if case.id == case_id)
+    provider = FixtureEvidence(
+        (incident, 1, "present"), ("school_access_blocked", 2, "present")
+    )
+    result = evaluate_case(
+        case,
+        TriageWorkflow(provider),
+        load_policy().policy_rules(),
+        MatchingEmbeddings(),
+    )
+    assert result.text_and_photo.priority == case.expected_priority == expected_priority
+    if expected_priority is None:
+        assert result.text_and_photo.rule is None
+        assert "same incident" in result.text_and_photo.review_reason
+    else:
+        assert result.text_and_photo.rule == "DEMO-ROADS-SCHOOL"
 
 
 def test_duplicate_metrics_include_a_true_match_a_miss_and_a_false_match():

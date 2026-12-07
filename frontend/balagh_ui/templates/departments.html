@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Departments · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Departments</h1></header>
+<div class="category-grid">
+  <section class="panel detail-panel">
+    <h2>Add department</h2>
+    <form method="post" action="/staff/departments">
+      <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+      <div class="form-field"><label>Code <input name="code" pattern="[a-z][a-z0-9_\-]{0,31}" required></label></div>
+      <div class="form-field"><label>Name <input name="name" maxlength="100" required></label></div>
+      <button class="primary-button" type="submit">Add department</button>
+    </form>
+  </section>
+  <section class="panel detail-panel">
+    <h2>Municipal departments</h2>
+    <ul class="history">
+      {% for department in entries %}
+      <li>
+        <form method="post" action="/staff/departments/{{ department.id }}">
+          <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+          <div class="form-field"><label>{{ department.code }} <input name="name" value="{{ department.name }}" maxlength="100" required></label></div>
+          <button class="secondary-button" type="submit">Save department name</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

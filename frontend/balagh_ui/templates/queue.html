@@ -2,35 +2,39 @@
 {% block title %}Report queue · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading queue-heading">
-  <h1>Report queue</h1>
+  <h1>{{ "Assigned reports" if reviewer.role == "employee" else "Department queue" if scoped_queue else "Report queue" }}</h1>
   <dl class="queue-metrics" aria-label="Reports in this view">
     <div class="metric">
       <dt>Active reports</dt>
       <dd>{{ reports|length }}</dd>
     </div>
+    {% if reviewer.role != "employee" %}
     <div class="metric">
       <dt>Assigned</dt>
       <dd>{{ routed_count }}</dd>
     </div>
     <div class="metric">
-      <dt>Unassigned</dt>
+      <dt>Awaiting assignment</dt>
       <dd>{{ reports|length - routed_count }}</dd>
     </div>
+    {% endif %}
   </dl>
 </header>
 
+{% if not scoped_queue %}
 <nav class="category-filter" aria-label="Filter report categories">
   <a href="/staff"{% if category is none %} aria-current="page"{% endif %}>All reports</a>
   {% for code in categories %}
   <a href="/staff?category={{ code }}"{% if category == code %} aria-current="page"{% endif %}>{{ code|capitalize }}</a>
   {% endfor %}
 </nav>
+{% endif %}
 
 <div class="category-grid">
   {% for card in cards %}
   <section class="panel category-card" id="{{ card.code }}" aria-labelledby="{{ card.code }}-heading">
     <header class="category-header category-{{ card.code }}">
-      <h2 id="{{ card.code }}-heading">{{ card.code|capitalize }}</h2>
+      <h2 id="{{ card.code }}-heading">{{ card.title }}</h2>
       <div class="category-counts">
         <span class="open-count">{{ card.open_count }} open</span>
         <span class="progress-count">{{ card.in_progress_count }} in progress</span>
@@ -50,7 +54,7 @@
         <p class="report-summary" dir="auto">{{ report.description|truncate(150) }}</p>
         <dl class="queue-report-fields">
           <div>
-            <dt>Department</dt>
+            <dt>{{ "Provisional department" if department and report.department_id is none else "Official department" }}</dt>
             <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
           </div>
           <div>
@@ -62,7 +66,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="queue-empty">No active {{ card.code }} reports.</p>
+    <p class="queue-empty">No active reports in this view.</p>
     {% endif %}
   </section>
   {% endfor %}

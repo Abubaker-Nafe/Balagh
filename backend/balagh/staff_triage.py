@@ -20,12 +20,13 @@ from balagh.models import (
 from balagh.staff import (
     DatabaseSession,
     Reviewer,
+    require_action,
     scoped_department,
     scoped_report,
     verify_csrf,
 )
 from balagh.triage.duplicates import separate_after_resolution
-from balagh.triage.store import latest_triage_job
+from balagh.triage.store import latest_triage_job, suggestion_is_current
 
 router = APIRouter(prefix="/staff/reports")
 VersionForm = Annotated[int, Form(gt=0)]
@@ -106,14 +107,12 @@ def decide_suggestion(
         select(ReportEvent.id).where(ReportEvent.analysis_id == analysis_id)
     )
     policy = (
-        session.get(PolicyRule, analysis.policy_rule_id)
+        session.get(PolicyRule, analysis.policy_rule_id, with_for_update={"read": True})
         if analysis.policy_rule_id
         else None
     )
-    if (
-        already_reviewed is not None
-        or analysis.report_version != report.version
-        or (policy and not policy.active)
+    if already_reviewed is not None or not suggestion_is_current(
+        session, report, analysis, policy
     ):
         raise HTTPException(
             status_code=409,
@@ -123,6 +122,8 @@ def decide_suggestion(
     new_department = report.department_id
     new_priority = report.priority
     if decision == "accept":
+        if analysis.department_id is None and policy is None:
+            raise HTTPException(status_code=409, detail="No recommendation to apply.")
         if analysis.department_id is not None:
             new_department = scoped_department(
                 session, reviewer, analysis.department_id
@@ -130,6 +131,9 @@ def decide_suggestion(
         if policy is not None:
             new_priority = policy.priority
     elif decision == "edit":
+        require_action(reviewer, "route")
+        if department_id is None and not priority:
+            raise HTTPException(status_code=422, detail="Choose a department or priority.")
         if department_id is not None:
             new_department = scoped_department(session, reviewer, department_id).id
         if priority:
@@ -137,6 +141,11 @@ def decide_suggestion(
                 raise HTTPException(status_code=422, detail="Choose a valid priority.")
             new_priority = priority
 
+    route_changed = report.department_id != new_department
+    if route_changed:
+        require_action(reviewer, "route")
+        if reviewer.role == "head" and new_department != reviewer.department_id:
+            raise HTTPException(status_code=403, detail="Choose your own department.")
     action = {
         "accept": "triage_accepted",
         "edit": "triage_edited",
@@ -152,11 +161,15 @@ def decide_suggestion(
             new_department_id=new_department,
             previous_priority=report.priority,
             new_priority=new_priority,
+            previous_assignee_id=report.assignee_id,
+            new_assignee_id=None if route_changed else report.assignee_id,
         )
     )
     if (report.department_id, report.priority) != (new_department, new_priority):
         report.department_id = new_department
         report.priority = new_priority
+        if route_changed:
+            report.assignee_id = None
         report.version += 1
     session.commit()
     return back_to_report(request, report_id)
@@ -174,6 +187,7 @@ def decide_duplicate(
     csrf_token: CsrfForm,
     outcome: Annotated[Literal["linked", "dismissed"], Form()],
 ):
+    require_action(reviewer, "decide_duplicate")
     report = review_report(request, session, reviewer, report_id, version, csrf_token)
     current_analysis(session, report, analysis_id)
     candidate = session.get(DuplicateCandidate, (analysis_id, matched_id))

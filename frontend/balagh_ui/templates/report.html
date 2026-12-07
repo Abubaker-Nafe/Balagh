@@ -16,8 +16,11 @@
 
 <dl class="report-overview panel" aria-label="Current report status">
   <div>
-    <dt>Department</dt>
+    <dt>Official department</dt>
     <dd{% if not report.department_id %} class="department-open"{% endif %}>{{ department_names.get(report.department_id, "Unassigned") }}</dd>
+    {% if not report.department_id and report.provisional_department_id %}
+    <dd class="field-caption">Provisional: {{ department_names[report.provisional_department_id] }}</dd>
+    {% endif %}
   </div>
   <div>
     <dt>Official priority</dt>
@@ -43,8 +46,8 @@
   <a href="#status">Status</a>
   <a href="#triage">Triage</a>
   {% if triage.analysis or triage.duplicates %}<a href="#duplicates">Duplicates</a>{% endif %}
-  <a href="#routing">Routing</a>
-  <a href="#audit">Audit</a>
+  {% if staff_can(reviewer, "route") %}<a href="#routing">Routing</a>{% endif %}
+  {% if staff_can(reviewer, "audit") %}<a href="#audit">Audit</a>{% endif %}
 </nav>
 
 <div class="report-grid">
@@ -99,6 +102,7 @@
   <div class="report-sidebar">
     <section id="status" class="panel detail-panel" aria-labelledby="status-title">
       <h2 id="status-title">Report status</h2>
+      {% if report.status != "closed" or staff_can(reviewer, "close") %}
       <form action="/staff/reports/{{ report.id }}/status" method="post">
         <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
         <input name="status_version" type="hidden" value="{{ report.status_version }}">
@@ -106,14 +110,20 @@
           <label for="report-status">Status</label>
           <select name="status" id="report-status">
             {% for code, label in report_status_labels.items() %}
+            {% if code != "closed" or staff_can(reviewer, "close") %}
             <option value="{{ code }}"{% if code == report.status %} selected{% endif %}>{{ label }}</option>
+            {% endif %}
             {% endfor %}
           </select>
         </div>
         <button class="secondary-button" type="submit">Save status</button>
       </form>
+      {% else %}
+      <p>Closed</p>
+      {% endif %}
     </section>
 
+    {% if staff_can(reviewer, "route") %}
     <section id="routing" class="panel detail-panel" aria-labelledby="routing-title">
       <h2 id="routing-title">Manual routing</h2>
       <form action="/staff/reports/{{ report.id }}/route" method="post">
@@ -123,14 +133,41 @@
           <select name="department_id" id="department_id" required>
             <option value="">Choose a department</option>
             {% for department in departments %}
+            {% if reviewer.role != "head" or department.id == reviewer.department_id %}
             <option value="{{ department.id }}"{% if department.id == report.department_id %} selected{% endif %}>{{ department.name }}</option>
+            {% endif %}
             {% endfor %}
           </select>
         </div>
         <button type="submit" class="secondary-button">Save routing</button>
       </form>
     </section>
+    {% endif %}
 
+    {% if assignees and report.status != "closed" %}
+    <section class="panel detail-panel" aria-labelledby="assignment-title">
+      <h2 id="assignment-title">Work assignment</h2>
+      <form action="/staff/reports/{{ report.id }}/assign" method="post">
+        {{ review_fields(report.version, request.session.csrf_token) }}
+        <div class="form-field">
+          <label for="assignee_id">Employee</label>
+          <select name="assignee_id" id="assignee_id" required>
+            <option value="">Choose a department employee</option>
+            {% for employee in assignees %}
+            <option value="{{ employee.id }}"{% if employee.id == report.assignee_id %} selected{% endif %}>{{ employee.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="assignment-reason">Reason</label>
+          <input id="assignment-reason" name="reason" maxlength="250" required>
+        </div>
+        <button class="secondary-button" type="submit">Save assignment</button>
+      </form>
+    </section>
+    {% endif %}
+
+    {% if staff_can(reviewer, "audit") %}
     <section id="audit" class="panel detail-panel audit-panel" aria-labelledby="audit-title">
       <h2 id="audit-title">Audit history</h2>
       <ol class="history">
@@ -139,11 +176,14 @@
           {% if event.action == "routed" %}
           <strong>{{ department_names.get(event.previous_department_id, "Unassigned") }} → {{ department_names.get(event.new_department_id, "Unassigned") }}</strong>
           <p>by {{ actor }}</p>
+          {% elif event.action == "assigned" %}
+          <strong>Employee assignment updated</strong>
+          <p>by {{ actor }} · {{ event.reason }}</p>
           {% elif event.action == "status_changed" %}
           <strong>{{ report_status_labels[event.previous_status] }} → {{ report_status_labels[event.new_status] }}</strong>
           <p>by {{ actor }}</p>
           {% elif event.analysis_id %}
-          <strong>{{ {"triage_auto_approved": "Suggestion automatically approved", "triage_accepted": "Suggestion accepted", "triage_edited": "Suggestion edited", "triage_dismissed": "Suggestion dismissed"}[event.action] }}</strong>
+          <strong>{{ {"triage_auto_approved": "Earlier system approval", "triage_accepted": "Suggestion applied", "triage_edited": "Suggestion edited", "triage_dismissed": "Suggestion dismissed"}[event.action] }}</strong>
           <p>by {{ actor or "Balagh" }} · Analysis {{ event.analysis_id }}</p>
           {% if event.previous_department_id != event.new_department_id %}
           <p>Department {{ department_names.get(event.previous_department_id, "Unassigned") }} → {{ department_names.get(event.new_department_id, "Unassigned") }}</p>
@@ -151,18 +191,22 @@
           {% if event.previous_priority != event.new_priority %}
           <p>Priority {{ event.previous_priority|capitalize if event.previous_priority else "Awaiting review" }} → {{ event.new_priority|capitalize }}</p>
           {% endif %}
+          {% if event.action == "triage_dismissed" %}
+          <p>Official department and priority kept.</p>
+          {% endif %}
           {% elif event.action == "demo_seeded" %}
           <strong>Demo report added</strong>
           <p>Synthetic walkthrough fixture</p>
           {% else %}
           <strong>Report submitted</strong>
-          <p>via Telegram{% if event.new_department_id %} · Assigned to {{ department_names.get(event.new_department_id) }} by category{% endif %}</p>
+          <p>via Telegram{% if report.provisional_department_id %} · Provisional routing to {{ department_names.get(report.provisional_department_id) }} by category{% elif event.new_department_id %} · Earlier assignment to {{ department_names.get(event.new_department_id) }} by category{% endif %}</p>
           {% endif %}
           <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
         </li>
         {% endfor %}
       </ol>
     </section>
+    {% endif %}
   </div>
 </div>
 {% endblock %}

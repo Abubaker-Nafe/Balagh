@@ -90,7 +90,7 @@ def seed_triage_demo(settings: Settings) -> None:
                         description=description,
                         latitude=latitude,
                         longitude=longitude,
-                        department_id=department,
+                        provisional_department_id=department,
                         created_at=received_at,
                         repaired_at=repaired_at,
                         status="closed" if repaired_at else "open",
@@ -102,7 +102,6 @@ def seed_triage_demo(settings: Settings) -> None:
                         ReportEvent(
                             report_id=report.id,
                             action="demo_seeded",
-                            new_department_id=department,
                             created_at=received_at,
                         )
                     )

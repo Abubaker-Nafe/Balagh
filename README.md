@@ -1,6 +1,6 @@
 # Balagh
 
-Balagh accepts synthetic roads and water reports through Telegram with a written description or a confirmed voice transcript, a map pin, and an optional photo. The worker approves supported priority and routing suggestions and records the cited evidence. Staff review exceptions and decide whether to link reports about the same incident. See the [project scope](docs/PROJECT_CONTEXT.md) and [phase checklist](docs/ROADMAP.md).
+Balagh accepts synthetic roads and water reports through Telegram with a written description or a confirmed voice transcript, a map pin, and an optional photo. The selected category determines provisional queue placement. The worker records pending recommendations and cited evidence. Staff decide official priority, routing, and duplicate links. See the [project scope](docs/PROJECT_CONTEXT.md) and [phase checklist](docs/ROADMAP.md).
 
 ## Repository layout
 
@@ -36,8 +36,10 @@ if (-not (Test-Path -LiteralPath .env)) {
 | `POSTGRES_PASSWORD` and `DATABASE_URL` | Use a local password and the matching PostgreSQL URL. Compose connects to the hostname `db`. |
 | `STAFF_SESSION_SECRET` | Use a random value of at least 32 characters. |
 | `DEMO_REVIEWER_USERNAME` and `DEMO_REVIEWER_PASSWORD` | Choose the staff login and a password of at least 12 characters. The migration service seeds the reviewer. |
+| `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD` | Optional settings for the explicit `python -m balagh seed-admin` command. Use a distinct username and a password of at least 12 characters on the intended pilot database. |
 | `STAFF_SECURE_COOKIE` | Set `false` for loopback HTTP and `true` for HTTPS staging. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `TELEGRAM_TEST_CHAT_IDS` | Configure these for the live test. Use a random webhook secret with letters, digits, underscores, or hyphens and comma-separated private chat IDs. Keep each dedicated test bot on its own database. |
+| `DRAFT_IDLE_MINUTES` | Optional inactivity timeout in minutes. Defaults to 30. |
 | `GROQ_API_KEY` | Add one Groq API key to the local `.env` for speech, photo observations, and triage evidence extraction. Text intake and manual routing work without this key. [Create a key](https://console.groq.com/keys) |
 | `GROQ_ASR_MODEL`, `GROQ_VISION_MODEL`, and `GROQ_TRIAGE_MODEL` | Optional model overrides. Speech defaults to `whisper-large-v3`. Vision and triage extraction default to `qwen/qwen3.8-27b`. [Speech models](https://console.groq.com/docs/speech-to-text), [Qwen model](https://console.groq.com/docs/model/qwen/qwen3.8-27b) |
 | `BALAGH_PORT` and `BALAGH_DB_PORT` | Local ports, defaulting to `8000` and `55432`. |
@@ -50,6 +52,8 @@ docker compose exec -T api alembic check
 ```
 
 Expect HTTP 200 with `{"status":"ok","database":"ready"}` and Alembic reporting no new upgrade operations. Open [the local staff sign-in](http://127.0.0.1:8000/) and use the reviewer credentials from your local configuration.
+
+Migration `0009` stores staff sessions server-side. Reviewers sign in again after upgrading. The upgrade from `0005` preserves earlier reports and decisions. Use a tested backup when rolling back an environment with expired drafts or delivery attempt history.
 
 ## Automated checks
 
@@ -85,9 +89,46 @@ subprocess.run([sys.executable, "-m", "pytest", "-q"], env=environment, check=Tr
 
 The checks use fixture Telegram delivery and provider responses. They cover intake, evidence access, policy conditions, stale decisions, duplicate review, and worker recovery.
 
+## Local batch walkthrough
+
+Use this fixture-only walkthrough for both batches. Run it from the repository root in PowerShell with Docker and the test dependencies from [Automated checks](#automated-checks). The preview uses a fresh loopback database and your configured `DEMO_REVIEWER_USERNAME` and `DEMO_REVIEWER_PASSWORD` from `.env`. Set `--port` to an available loopback port.
+
+```powershell
+$balaghRun = [guid]::NewGuid().ToString('N').Substring(0, 8)
+$balaghBox = "balagh-review-$balaghRun"
+$balaghDb = "balagh_review_$balaghRun"
+docker run --rm -d --name $balaghBox --memory 256m --publish '127.0.0.1::5432' --env 'POSTGRES_USER=balagh' --env 'POSTGRES_PASSWORD=local-preview-only' --env "POSTGRES_DB=$balaghDb" postgres:17
+if ($LASTEXITCODE -ne 0) { throw 'Could not start the local preview database.' }
+for ($balaghWait = 0; $balaghWait -lt 40; $balaghWait++) {
+    docker exec $balaghBox pg_isready -U balagh -d $balaghDb | Out-Null
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep -Milliseconds 300
+}
+if ($LASTEXITCODE -ne 0) { throw 'The local preview database did not become ready.' }
+$balaghPort = (docker port $balaghBox 5432/tcp).Split(':')[-1].Trim()
+$env:BALAGH_PREVIEW_DATABASE_URL = "postgresql+psycopg://balagh:local-preview-only@127.0.0.1:$balaghPort/$balaghDb"
+$env:TEST_DATABASE_URL = $env:BALAGH_PREVIEW_DATABASE_URL
+$env:PYTHONPATH = (Get-Location).Path
+$balaghPython = '.venv\Scripts\python.exe'
+& $balaghPython -B -m pytest -q -p no:cacheprovider tests/test_intake.py tests/test_worker.py tests/test_staff_scope.py tests/test_notifications.py
+if ($LASTEXITCODE -ne 0) { throw 'A local acceptance check failed.' }
+& $balaghPython -B tests/manual_preview.py --role admin --port 28009
+```
+
+Expect the tests to pass and the preview to print four report URLs and a notification recovery link. On a fresh preview database, `--role head` shows a single Roads card for the department queue. `--role employee` shows the same department card with only the first assigned report. Both views omit the Water card and global category filters. The login comes from the same `.env` settings for each role.
+
+1. Open **Apply High (F03)**. Expect provisional Roads, an unassigned official department, and a cited High recommendation. Click **Apply suggestion**. Refresh and confirm Roads and High are official and the audit shows the reviewer.
+2. Open **Dismiss High (F03)** and click **Dismiss suggestion**. Expect official priority to remain **Awaiting review** and the department to remain **Unassigned**. The audit records the dismissal.
+3. Open **Stale form (F03)** in two tabs. Close the report in one tab. Click **Apply suggestion** in the other tab and expect HTTP 409 with a refresh instruction. The closed report remains in History. Reopen and confirm that the old suggestion stays **Outdated**.
+4. Open **Unrelated photo (F17)**. The report names Cedar School and the photo observation names Olive School. Expect a same-incident review message and a department-only recommendation. Applying the department leaves official priority **Awaiting review**.
+5. Sign out and open a report URL again. Expect staff sign-in. The targeted tests also exercise deactivation, cookie replay after logout, draft cancellation and expiry, and receipt retry and recovery.
+6. Press Ctrl+C to stop the preview, then run `docker stop $balaghBox` to remove the disposable database container.
+
+In the Admin preview, **Staff accounts** allows creating or deactivating a synthetic Employee or Head. **Manage departments** allows adding the code `parks` with name **Parks** and renaming it to **Green spaces**. **Notifications** starts with one synthetic failure. Click **Retry notification** and expect **Pending** with the prior failed attempt still visible. The worker tests exercise the subsequent delivery using a fixture sender. **Citizen access** displays the fixture account and lets an Admin block or unblock it.
+
 ## Live Telegram walkthrough
 
-Each value in `TELEGRAM_TEST_CHAT_IDS` is the numeric ID of a private Telegram conversation. It authorizes that tester to submit reports. During chat discovery, `/start` can be queued in Telegram while the worker and webhook are being set up. The bot sends its category buttons once the allowlist, webhook, and worker are active.
+Each value in `TELEGRAM_TEST_CHAT_IDS` is the numeric ID of an allowed private Telegram conversation. During chat discovery, `/start` can be queued while the worker and webhook are being set up. After activation, `/start` opens the menu. **إرسال بلاغ جديد** opens the category buttons. **بلاغاتي** lists the citizen's own references and public statuses. The website and municipal questions paths report that those services are pending.
 
 1. Add the dedicated bot's token and the webhook secret to `.env`. Send the bot `/start` in a private chat. On a fresh bot, run `docker compose run --rm --no-deps api python -m balagh test-chats` to see the IDs of private chats with a pending `/start`. Set `TELEGRAM_TEST_CHAT_IDS` to the agreed testers. An already registered bot can reuse its known chat IDs.
 2. Set `STAFF_SECURE_COOKIE=true` in `.env`, then run the commands below. Copy the HTTPS hostname printed by the tunnel and use it in the webhook registration command.
@@ -102,9 +143,9 @@ Each value in `TELEGRAM_TEST_CHAT_IDS` is the numeric ID of a private Telegram c
    Expect a registered webhook. Keep the tunnel running during the walkthrough. Re-register the bot with the new URL when the tunnel changes. [Cloudflare Quick Tunnels](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/), [Telegram webhook setup](https://core.telegram.org/bots/api#setwebhook)
 
 3. Open the tunnel's `/health` and expect HTTP 200. Open `/staff` in a private browser window. Expect the sign-in page, then the queue after signing in. Repeat from a known `/staff/reports/{id}` link with a fresh browser session and expect that report to open after sign-in.
-4. In Telegram send `/start`, pick **المياه**, and enter `تسرب مياه تجريبي عند مدخل الشارع`. Try typing a landmark when asked for the location. The bot should ask for a pin, and the staff queue should stay unchanged. Send a synthetic map pin and verify the category, description, and coordinates in the summary.
-5. Run `docker compose stop worker` after the summary arrives. One tap on **تأكيد الإرسال** submits the report. Tap a second time for the duplicate-confirmation check. In the staff queue, expect one newly open report in the **Water** card, assigned to **Water**. Its detail page should show the submitted pin, assignment audit entry, and pending receipt.
-6. Run `docker compose start worker`. Match the Telegram reference to the report and verify the receipt shows **Sent**. To exercise the reviewer correction on this synthetic fixture, choose **Roads** in **Manual routing**, save, and refresh. Confirm the audit shows **Water → Roads**, the reviewer, and the timestamp. Restore the department to **Water** afterward.
+4. In Telegram send `/start`, tap **إرسال بلاغ جديد**, pick **المياه**, and enter `تسرب مياه تجريبي عند مدخل الشارع`. Try typing a landmark when asked for the location. The bot should ask for a pin, and the staff queue should stay unchanged. Send a synthetic map pin and verify the category, description, and coordinates in the summary.
+5. Run `docker compose stop worker` after the summary arrives. One tap on **تأكيد الإرسال** submits the report. Tap a second time for the duplicate-confirmation check. Expect one newly open report in the **Water** card with provisional Water routing. Its detail page should show the submitted pin, provisional routing audit entry, and pending receipt.
+6. Run `docker compose start worker`. Match the Telegram reference to the report and verify the receipt shows **Sent**. To exercise the reviewer decision on this synthetic fixture, choose **Roads** in **Manual routing**, save, and refresh. Confirm the audit shows **Unassigned → Roads**, the reviewer, and the timestamp. Restore the department to **Water** afterward.
 7. Record the environment, report reference, webhook response times from `docker compose logs --tail 50 api`, and the result in [PROGRESS.md](docs/PROGRESS.md). Stop the tunnel with `docker compose stop tunnel` when done.
 
 ## Live voice and photo walkthrough
@@ -120,7 +161,7 @@ docker compose --profile tunnel up -d --wait api worker
 docker compose exec -T api python -m balagh webhook-status
 ```
 
-1. Send `/cancel` if a draft is open, then send `/start` and choose **المياه**. Record a Telegram voice note of up to 30 seconds, for example `في مي بتتسرّب من الأنبوب عند مدخل الشارع`. Expect a processing message and then the transcript with **اعتماد النص**, **تعديل النص**, and **إعادة التفريغ**. Check that the staff queue has no new report yet.
+1. If a draft is open, send `/start` to see **متابعة البلاغ** and **إلغاء المسودة**. Exercise Resume, then send `/cancel` and confirm the cancellation. Start a new report and choose **المياه**. Record a Telegram voice note of up to 30 seconds, for example `في مي بتتسرّب من الأنبوب عند مدخل الشارع`. Expect a processing message and then the transcript with **اعتماد النص**, **تعديل النص**, and **إعادة التفريغ**. Check that the staff queue has no new report yet.
 2. Tap **تعديل النص**, type a known correction, and send your synthetic pin. Attach one JPEG as a Telegram **Photo** before confirmation. The bot accepts one photo of up to 2 MiB and four megapixels. If you want to replace it, tap **إزالة الصورة** and attach the replacement. Check the corrected description and pin in the most recent summary, then tap **تأكيد الإرسال** once.
 3. Match the Telegram reference to the Water queue. Open the report and compare the **Confirmed description** and **Issue pin** to the summary. Expect the photo status to move from **Analysis queued** or **Processing** to **Analyzed**. Open the original photo and check that **AI photo observation** describes visible evidence in the image. Confirm **Manual routing** is available and open the photo URL in a private browser window to check that it requires sign-in.
 4. Exercise fallback by stopping the normal worker with `docker compose stop worker`. Start a temporary worker in a terminal with `docker compose run --rm --no-deps -e GROQ_API_KEY= worker`. This forces the ASR adapter to fail locally. Send `/start`, choose a category, and record another short note. Expect the failure prompt. Type a description, send a synthetic pin, and confirm that a staff report and Telegram receipt appear. Press Ctrl+C in the temporary worker's terminal, then run `docker compose start worker`.
@@ -139,8 +180,8 @@ docker compose exec -T api python -m balagh seed-triage-demo
 
 The seed command prints the four report references. Running it again prints the same references with their saved decisions. Follow the steps from the beginning on a fresh seed. For an older report with no analysis job, use **Run triage** once. New submissions queue triage automatically and wait for any attached photo job to finish.
 
-1. Sign in and open **Repeated school leak**. After the worker finishes, expect **Automatically approved**, official priority **High**, department **Water**, and demo policy **v1.0 §3.1** with supporting evidence. Refresh and check that **Suggestion automatically approved** and the official priority change appear in the audit history.
-2. Submit a Roads report with a vague description such as “Please check the street” and a synthetic pin. Expect **Manual review** and official priority **Awaiting review**. **Edit suggestion** lets staff enter values and **Dismiss suggestion** records a dismissal.
+1. Sign in and open **Repeated school leak**. After the worker finishes, expect **Pending review**, a High recommendation citing demo policy **v1.0 §3.1**, provisional Water, and unassigned official fields. Click **Apply suggestion** and refresh. Confirm High and Water are official and **Suggestion applied** names the reviewer in the audit.
+2. Submit a Roads report with a vague description such as “Please check the street” and a synthetic pin. Expect **Manual review** and official priority **Awaiting review**. **Set values manually** lets staff enter values, and **Dismiss suggestion** records a dismissal.
 3. Under **Possible duplicates**, check that **Earlier school leak** is suggested with distance, time, and shared terms. Click **Link as same incident**. Refresh both reports and check that the link is shown on both pages and each report has its own reference and routing.
 4. Open **New leak after repair**. Expect **No possible duplicates found** for the matching report that has a completed repair. Find **Repaired leak** in **History** and check its **Repair completed** timestamp.
 5. Record the references, system approval, policy citation, and reviewer decisions in [PROGRESS.md](docs/PROGRESS.md). Use `tests/test_triage.py` and `tests/test_duplicates.py` to retest unsupported evidence, stale suggestions, worker recovery, and duplicate decisions.
