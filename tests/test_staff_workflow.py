@@ -47,7 +47,8 @@ def test_status_changes_move_reports_between_queue_and_history(chat, client, ses
 
     run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
     page = client.get(path)
-    assert "The report was closed before automatic approval." in page.text
+    assert "Outdated" in page.text
+    assert "Apply suggestion" not in page.text
     assert "Awaiting review" in page.text
 
     opened = {**form, "status_version": 3, "status": "open"}
@@ -90,7 +91,7 @@ def test_status_changes_move_reports_between_queue_and_history(chat, client, ses
             report.closed_at,
             report.status_version,
             report.version,
-        ) == ("open", None, 4, 1)
+        ) == ("open", None, 4, 3)
 
 
 def test_history_filters_closed_dates_category_literal_description_and_scope(

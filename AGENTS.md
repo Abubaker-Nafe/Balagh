@@ -4,14 +4,15 @@
 
 1. Read [PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md), [ROADMAP.md](docs/ROADMAP.md), [PROGRESS.md](docs/PROGRESS.md), and [HANDOFF.md](docs/HANDOFF.md). The roadmap defines the work and required checks. Progress records what has been verified. Handoff identifies the next action.
 2. In a Git checkout, run `git status --short --branch` and inspect the latest commit if there is one. Check that the recorded handoff matches the current branch, files, and test state. Preserve existing work. If the code and notes differ, inspect the relevant changes and record the actual state before continuing.
-3. Use the phase and task requested by the user. For a general resume request, pick up the next unfinished task in the earliest unverified phase. State the task and the checks you expect to run.
+3. Use the phases requested by the user. For a general resume request, use the first executable task in the handoff and retain outstanding manual checks in the progress log. State the task and the checks you expect to run.
 
-## Build and verify one phase at a time
+## Build and verify approved batches
 
-- Implement the current phase in the order in the roadmap. Keep changes related to its deliverable. Start a later phase only after the preceding required checks pass and the later phase is within the requested scope.
+- Keep the roadmap phases and their acceptance checks. In an approved batch, run each phase's targeted checks and continue with independent work when a manual check or external dependency is pending.
 - Add the checks specified for the feature as part of its implementation. Use deterministic fixtures and fake providers for routine automated tests. Run live provider and Telegram checks where the roadmap calls for them.
 - Before marking a phase **Verified**, run its required automated checks, the existing regression suite, and any required manual check. Record the command or scenario, the environment, the observed outcome, and a reference to evidence if available.
 - If a required check fails, investigate and rerun it after the fix. If it cannot run, record that it was skipped or blocked and why. Keep the phase open until the required checks have actually passed.
+- Run the regression suite across the batch. Record automated, manual, and hosted outcomes separately. Ask before deploying, migrating a hosted database, or changing a Telegram webhook.
 
 ## Leave a handoff after each work session
 
@@ -21,6 +22,6 @@
 
 ## Project rules
 
-- Keep Telegram intake and staff authorization under application control. Store the report before optional AI processing. Approve routing and priority automatically when the current report and policy support the recommendation. Staff review exceptions and decide duplicate links.
+- Keep Telegram intake and staff authorization under application control. Store the report before optional AI processing. Category mapping provides provisional queue placement. Keep recommendations pending until authorized staff act, and record the decision in the audit. Staff decide duplicate links.
 - Tie priority recommendations to available evidence and a relevant policy source. Treat transcripts and photo observations as separate pieces of evidence. Flag uncertain matches for review.
 - Use synthetic reports and sample policy documents for the demo. Keep credentials, private citizen media, and provider tokens out of Git. Document configuration names and setup steps in the repo when they are introduced.

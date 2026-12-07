@@ -1,14 +1,20 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
 import pytest
+from PIL import Image
 from sqlalchemy import func, select
 
+from balagh.jobs import queue_triage
 from balagh.models import (
     Department,
+    Municipality,
     PolicyRule,
     Report,
     ReportEvent,
     ReportPhoto,
+    StaffUser,
     TelegramJob,
     TriageAnalysis,
 )
@@ -16,11 +22,13 @@ from balagh.triage.evidence import Finding
 from balagh.triage.store import prepare_triage
 from balagh.triage.workflow import TriageResult, TriageWorkflow
 from balagh.worker import claim_next, deliver_next, finish_claim
+from evals.cases import load_corpus
 from test_staff import csrf, seed_staff, sign_in
 from test_worker import FakeTelegram
 
 LEAK = "تسرب مياه من الأنبوب في الشارع."
-SCHOOL_BLOCKED = "مدخل المدرسة مسدود بالمياه."
+SCHOOL_LEAK = "تسرب مياه من الأنبوب عند مدخل المدرسة."
+SCHOOL_BLOCKED = "مدخل المدرسة مسدود بسبب تسرب المياه من الأنبوب."
 PIN = {"latitude": 31.5311, "longitude": 35.0950}
 
 
@@ -58,9 +66,11 @@ def submit_report(
 
 
 def finish_photo(sessions, report_id, text):
+    jpeg = BytesIO()
+    Image.new("RGB", (32, 24), "#dedede").save(jpeg, format="JPEG")
     with sessions.begin() as session:
         attachment = session.get_one(ReportPhoto, report_id)
-        attachment.jpeg_bytes = b"stored fixture photo"
+        attachment.jpeg_bytes = jpeg.getvalue()
         attachment.telegram_file_id = None
         attachment.observation = text
         photo_job = session.scalars(
@@ -90,12 +100,12 @@ def latest_result(session, report_id):
     ).one()
 
 
-def test_supported_priority_uses_separate_evidence_and_is_auto_approved(
+def test_supported_priority_uses_separate_evidence_and_requires_staff_apply(
     chat, client, sessions
 ):
     seed_staff(sessions)
     sign_in(client)
-    report_id = submit_report(chat, sessions, photo=True)
+    report_id = submit_report(chat, sessions, SCHOOL_LEAK, photo=True)
     evidence = FixtureEvidence(
         ("water_leak", 1, "present"), ("school_access_blocked", 2, "present")
     )
@@ -116,44 +126,164 @@ def test_supported_priority_uses_separate_evidence_and_is_auto_approved(
             item["fact"]: (item["source"], item["quote"])
             for item in analysis.observations
         } == {
-            "water_leak": ("description", LEAK),
+            "water_leak": ("description", SCHOOL_LEAK),
             "school_access_blocked": ("photo", SCHOOL_BLOCKED),
         }
         report = session.get_one(Report, report_id)
-        assert (report.department_id, report.priority, report.version) == (
-            analysis.department_id,
-            "high",
-            2,
+        assert (report.department_id, report.priority, report.version) == (None, None, 1)
+        assert report.provisional_department_id == analysis.department_id
+        assert not session.scalar(
+            select(ReportEvent.id).where(ReportEvent.analysis_id == analysis.job_id)
         )
         analysis_id = analysis.job_id
+        department_id = analysis.department_id
 
     path = f"/staff/reports/{report_id}"
     page = client.get(path)
     assert "Demo municipal priority policy · v1.0 · §3.1" in page.text
-    assert LEAK in page.text and SCHOOL_BLOCKED in page.text
+    assert SCHOOL_LEAK in page.text and SCHOOL_BLOCKED in page.text
     endpoint = f"{path}/triage/{analysis_id}/decision"
-    assert "Automatically approved" in page.text
-    assert "Suggestion automatically approved" in page.text
-    assert "by Balagh" in page.text
-    assert "Priority Awaiting review → High" in page.text
-    assert "Run again" not in page.text and "Accept suggestion" not in page.text
-    response = client.post(
-        endpoint,
-        data={"decision": "accept", "version": 2, "csrf_token": csrf(page)},
-        follow_redirects=False,
-    )
-    assert response.status_code == 409
+    assert "Pending review" in page.text and "Apply suggestion" in page.text
+    assert "Official department" in page.text and "Provisional: Water" in page.text
+    assert "Run again" not in page.text
+    form = {"decision": "accept", "version": 1, "csrf_token": csrf(page)}
+    with ThreadPoolExecutor(max_workers=2) as callers:
+        responses = list(
+            callers.map(
+                lambda _: client.post(endpoint, data=form, follow_redirects=False),
+                range(2),
+            )
+        )
+    assert sorted(response.status_code for response in responses) == [303, 409]
+    refreshed = client.get(path)
+    assert "Applied by staff" in refreshed.text and "Suggestion applied" in refreshed.text
+    assert "by reviewer" in refreshed.text and "Priority Awaiting review → High" in refreshed.text
+    assert "Apply suggestion" not in refreshed.text
     with sessions() as session:
-        assert session.get_one(Report, report_id).priority == "high"
+        saved = session.get_one(Report, report_id)
+        assert (saved.priority, saved.department_id, saved.version) == ("high", department_id, 2)
         event = session.scalars(
             select(ReportEvent).where(ReportEvent.analysis_id == analysis_id)
         ).one()
-        assert (
-            event.action == "triage_auto_approved"
-            and event.actor_id is None
-            and event.previous_priority is None
-            and event.new_priority == "high"
-        )
+        assert event.action == "triage_accepted" and event.created_at is not None
+        assert event.previous_priority is None and event.new_priority == "high"
+        assert event.previous_department_id is None and event.new_department_id == department_id
+        assert session.get_one(StaffUser, event.actor_id).username == "reviewer"
+
+
+def test_f17_worker_keeps_unrelated_photo_visible_without_a_priority_to_apply(
+    chat, client, sessions
+):
+    case = next(case for case in load_corpus().final if case.id == "F17")
+    seed_staff(sessions)
+    sign_in(client)
+    report_id = submit_report(chat, sessions, case.description, photo=True)
+    finish_photo(sessions, report_id, case.photo_observation)
+    run_worker(sessions, FixtureEvidence(
+        ("water_leak", 1, "present"), ("school_access_blocked", 2, "present")
+    ))
+    with sessions() as session:
+        analysis = latest_result(session, report_id)
+        assert analysis.policy_rule_id is None
+        assert "same incident" in analysis.review_reason
+        assert session.get_one(Report, report_id).priority is None
+        analysis_id = analysis.job_id
+    path = f"/staff/reports/{report_id}"
+    page = client.get(path)
+    assert "Cedar School" in page.text and "Olive School" in page.text
+    assert "Apply suggestion" not in page.text and "Apply suggested department" in page.text
+    assert client.post(
+        f"{path}/triage/{analysis_id}/decision",
+        data={"csrf_token": csrf(page), "version": 1, "decision": "accept", "priority": "high"},
+        follow_redirects=False,
+    ).status_code == 303
+    with sessions() as session:
+        report = session.get_one(Report, report_id)
+        assert report.department_id == report.provisional_department_id and report.priority is None
+
+
+@pytest.mark.parametrize("change", ["retired", "edited", "mapping", "new_analysis", "legacy"])
+def test_changed_policy_mapping_or_analysis_cannot_be_applied(
+    chat, client, sessions, change
+):
+    seed_staff(sessions)
+    sign_in(client)
+    report_id = submit_report(chat, sessions)
+    run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
+    path = f"/staff/reports/{report_id}"
+    token = csrf(client.get(path))
+    with sessions.begin() as session:
+        analysis = latest_result(session, report_id)
+        analysis_id = analysis.job_id
+        policy = session.get_one(PolicyRule, analysis.policy_rule_id)
+        if change == "retired":
+            policy.active = False
+        elif change == "edited":
+            policy.priority = "high"
+        elif change == "mapping":
+            session.get_one(Department, analysis.department_id).code = "utility"
+        elif change == "new_analysis":
+            queue_triage(session, report_id)
+        else:
+            analysis.policy_snapshot = None
+
+    page = client.get(path).text
+    assert "Apply suggestion" not in page
+    if change == "edited":
+        assert "Suggested priority" in page and ">Medium<" in page
+    assert client.post(
+        f"{path}/triage/{analysis_id}/decision",
+        data={"csrf_token": token, "version": 1, "decision": "accept"},
+    ).status_code == 409
+    with sessions() as session:
+        report = session.get_one(Report, report_id)
+        assert report.priority is None and report.department_id is None
+        assert session.scalar(
+            select(ReportEvent.id).where(ReportEvent.analysis_id == analysis_id)
+        ) is None
+
+
+def test_a_pending_decision_expires_when_report_closes_even_if_reopened(
+    chat, client, sessions
+):
+    seed_staff(sessions)
+    sign_in(client)
+    report_id = submit_report(chat, sessions)
+    run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
+    with sessions() as session:
+        analysis_id = latest_result(session, report_id).job_id
+    path = f"/staff/reports/{report_id}"
+    token = csrf(client.get(path))
+    for status_version, status in enumerate(("closed", "open"), start=1):
+        assert client.post(
+            f"{path}/status",
+            data={"csrf_token": token, "status_version": status_version, "status": status},
+            follow_redirects=False,
+        ).status_code == 303
+        assert "Outdated" in client.get(path).text
+        assert client.post(
+            f"{path}/triage/{analysis_id}/decision",
+            data={"csrf_token": token, "version": status_version + 1, "decision": "accept"},
+        ).status_code == 409
+
+
+def test_pending_decision_requires_reviewer_and_report_scope(chat, client, sessions):
+    report_id = submit_report(chat, sessions)
+    run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
+    with sessions() as session:
+        analysis_id = latest_result(session, report_id).job_id
+    path = f"/staff/reports/{report_id}/triage/{analysis_id}/decision"
+    form = {"version": 1, "decision": "accept", "csrf_token": "invalid"}
+    assert client.post(path, data=form).status_code == 401
+    seed_staff(sessions)
+    sign_in(client)
+    assert client.post(path, data=form).status_code == 403
+    token = csrf(client.get(f"/staff/reports/{report_id}"))
+    with sessions.begin() as session:
+        session.add(Municipality(id="foreign", name="Other municipality"))
+        session.flush()
+        session.get_one(Report, report_id).municipality_id = "foreign"
+    assert client.post(path, data={**form, "csrf_token": token}).status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -189,12 +319,25 @@ def test_supported_priority_uses_separate_evidence_and_is_auto_approved(
             [("emergency_route_blocked", 2, "present")],
             "does not establish",
         ),
+        (
+            "A pothole in the road at the school entrance of cedar school.",
+            "The school entrance of olive school is blocked by the pothole.",
+            [("road_damage", 1, "present"), ("school_access_blocked", 2, "present")],
+            "same incident",
+        ),
+        (
+            "Water leaking from a pipe near Cedar School.",
+            "The Cedar School gate is blocked by construction fencing near a water leak.",
+            [("water_leak", 1, "present"), ("school_access_blocked", 2, "present")],
+            "same incident",
+        ),
     ],
 )
 def test_missing_conflicting_or_uncertain_evidence_is_held_for_review(
     chat, sessions, description, photo, findings, reason
 ):
-    report_id = submit_report(chat, sessions, description, photo=bool(photo))
+    category = "roads" if "pothole" in description else "water"
+    report_id = submit_report(chat, sessions, description, photo=bool(photo), category=category)
     if photo:
         finish_photo(sessions, report_id, photo)
     run_worker(sessions, FixtureEvidence(*findings))
@@ -271,7 +414,6 @@ def test_manual_review_is_preserved_and_analysis_cannot_be_rerun(
     with sessions() as session:
         analysis = latest_result(session, report_id)
         analysis_id = analysis.job_id
-        water_dept = analysis.department_id
         roads_dept = session.scalar(
             select(Department.id).where(Department.code == "roads")
         )
@@ -319,7 +461,7 @@ def test_manual_review_is_preserved_and_analysis_cannot_be_rerun(
         report = session.get_one(Report, report_id)
         assert report.priority == priority
         assert report.department_id == (
-            roads_dept if decision == "edit" else water_dept
+            roads_dept if decision == "edit" else None
         )
         event = session.scalars(
             select(ReportEvent).where(ReportEvent.analysis_id == analysis_id)
@@ -327,6 +469,9 @@ def test_manual_review_is_preserved_and_analysis_cannot_be_rerun(
         assert event.action == (
             "triage_edited" if decision == "edit" else "triage_dismissed"
         )
+        assert event.previous_department_id is None and event.previous_priority is None
+        assert (event.new_department_id, event.new_priority) == (report.department_id, priority)
+        assert session.get_one(StaffUser, event.actor_id).username == "reviewer"
 
 
 def test_interrupted_triage_claim_is_recovered_once(chat, sessions):
@@ -351,12 +496,12 @@ def test_interrupted_triage_claim_is_recovered_once(chat, sessions):
         assert (job.attempts, job.state) == (2, "sent")
         assert result.policy_rule_id is not None and result.review_reason is None
         report = session.get_one(Report, report_id)
-        assert (report.priority, report.version) == ("medium", 2)
+        assert (report.priority, report.version) == (None, 1)
         assert (
             session.scalar(
                 select(func.count())
                 .select_from(ReportEvent)
                 .where(ReportEvent.analysis_id == result.job_id)
             )
-            == 1
+            == 0
         )

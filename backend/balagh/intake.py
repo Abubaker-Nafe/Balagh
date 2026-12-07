@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -16,6 +17,8 @@ from balagh.media import (
 )
 from balagh.models import (
     DEMO_MUNICIPALITY,
+    FINISHED_DRAFT_STATES,
+    CitizenAccount,
     Draft,
     Report,
     ReportEvent,
@@ -36,6 +39,7 @@ class Chat(BaseModel):
 
 class Sender(BaseModel):
     id: int
+    language_code: str | None = None
 
 
 class Location(BaseModel):
@@ -115,6 +119,73 @@ def button(draft: Draft, label: str, action: str) -> dict[str, str]:
     return {"text": label, "callback_data": f"{action}:{draft.id.hex}:{draft.version}"}
 
 
+MENU_ACTIONS = (
+    ("new", "إرسال بلاغ جديد"),
+    ("ask", "اسأل البلدية"),
+    ("reports", "بلاغاتي"),
+    ("website", "فتح الموقع"),
+    ("help", "مساعدة"),
+    ("cancel", "إلغاء العملية الحالية"),
+)
+PUBLIC_STATUS = {"open": "مفتوح", "in_progress": "قيد العمل", "closed": "مغلق"}
+
+
+def send_menu(session: Session, chat_id: int, event_key: str, draft: Draft | None) -> None:
+    keyboard = [
+        [{"text": label, "callback_data": f"menu:{action}"}]
+        for action, label in MENU_ACTIONS
+    ]
+    if draft is not None:
+        keyboard.insert(0, [button(draft, "متابعة البلاغ", "resume_draft")])
+    queue_message(
+        session, chat_id, event_key,
+        "لديك مسودة بلاغ. اختر المتابعة أو إجراءً آخر." if draft else "أهلاً بك في بلاغ.",
+        keyboard=keyboard,
+    )
+
+
+def handle_menu(
+    session: Session, chat_id: int, event_key: str, action: str,
+    draft: Draft | None, deadline: datetime,
+) -> None:
+    if action == "new":
+        if draft is not None:
+            send_menu(session, chat_id, event_key, draft)
+            return
+        draft = Draft(chat_id=chat_id, state="category", expires_at=deadline)
+        session.add(draft)
+        session.flush()
+        send_prompt(session, event_key, draft)
+        return
+    if action == "cancel" and draft is not None:
+        prompt_for_cancellation(session, draft, event_key)
+        return
+    if action == "reports":
+        reports = session.execute(
+            select(Report.id, Report.status)
+            .join(Draft, Draft.id == Report.draft_id)
+            .where(Draft.chat_id == chat_id, Report.municipality_id == DEMO_MUNICIPALITY)
+            .order_by(Report.id.desc())
+            .limit(10)
+        ).all()
+        summary = "\n".join(
+            f"BLG-{report_id:06d} — {PUBLIC_STATUS[status]}" for report_id, status in reports
+        )
+        queue_message(
+            session, chat_id, event_key,
+            f"آخر بلاغاتك:\n{summary}" if summary else "ليس لديك بلاغات مسجّلة.",
+        )
+        return
+    responses = {
+        "ask": "لا تتوفر إجابة بلدية موثّقة من خلال هذه الخدمة حالياً.",
+        "website": "متابعة البلاغات عبر الموقع غير متاحة حالياً. استخدم «بلاغاتي».",
+        "help": "أرسل /start للقائمة. اختر نوع البلاغ، وأرسل وصفاً ودبوس الموقع ثم أكّد الإرسال.",
+        "cancel": "لا توجد مسودة مفتوحة لإلغائها.",
+    }
+    if action in responses:
+        queue_message(session, chat_id, event_key, responses[action])
+
+
 def send_prompt(
     session: Session, event_key: str, draft: Draft, notice: str = ""
 ) -> None:
@@ -180,6 +251,59 @@ def send_prompt(
 def move_draft(draft: Draft, state: str) -> None:
     draft.state = state
     draft.version += 1
+    draft.cancel_requested = False
+
+
+def active_draft(session: Session, chat_id: int) -> Draft | None:
+    return session.scalar(
+        select(Draft).where(
+            Draft.chat_id == chat_id, Draft.state.not_in(FINISHED_DRAFT_STATES)
+        )
+    )
+
+
+def expire_if_idle(session: Session, draft: Draft | None, now: datetime) -> bool:
+    if draft is None or draft.expires_at > now:
+        return False
+    move_draft(draft, "expired")
+    queue_message(
+        session,
+        draft.chat_id,
+        f"draft-expired:{draft.id.hex}",
+        "انتهت مهلة مسودة البلاغ. أرسل /start لبدء بلاغ جديد.",
+    )
+    return True
+
+
+def expire_next_idle_draft(session: Session, now: datetime) -> bool:
+    chat_id = session.scalar(
+        select(TelegramChat.id)
+        .join(Draft, Draft.chat_id == TelegramChat.id)
+        .where(
+            Draft.state.not_in(FINISHED_DRAFT_STATES),
+            Draft.expires_at <= now,
+        )
+        .order_by(Draft.expires_at, Draft.id)
+        .limit(1)
+        .with_for_update(of=TelegramChat, skip_locked=True)
+    )
+    if chat_id is None:
+        return False
+    return expire_if_idle(session, active_draft(session, chat_id), now)
+
+
+def prompt_for_cancellation(session: Session, draft: Draft, event_key: str) -> None:
+    draft.cancel_requested = True
+    queue_message(
+        session,
+        draft.chat_id,
+        event_key,
+        "هل تريد إلغاء مسودة البلاغ؟",
+        keyboard=[
+            [button(draft, "تأكيد الإلغاء", "cancel_draft")],
+            [button(draft, "متابعة البلاغ", "resume_draft")],
+        ],
+    )
 
 
 def save_description(draft: Draft, description: str) -> None:
@@ -228,7 +352,7 @@ def finish_transcription(
 ) -> None:
     lock_chat(session, job.payload["chat_id"])
     draft = transcription_draft(session, job.payload)
-    if draft is None:
+    if draft is None or expire_if_idle(session, draft, datetime.now(UTC)):
         return
     draft.transcript = transcript
     move_draft(draft, "voice_review" if transcript else "voice_failed")
@@ -256,26 +380,26 @@ def attach_photo(draft: Draft, photos: list[PhotoSize]) -> str:
 
 
 def handle_message(
-    session: Session, chat_id: int, event_key: str, message: Message
+    session: Session,
+    chat_id: int,
+    event_key: str,
+    message: Message,
+    draft: Draft | None,
+    deadline: datetime,
 ) -> None:
-    draft = session.scalar(
-        select(Draft).where(Draft.chat_id == chat_id, Draft.state != "submitted")
-    )
     description = (message.text or "").strip()
     notice = ""
+    if draft is not None:
+        draft.expires_at = deadline
+        draft.cancel_requested = False
     if description == "/start":
-        if draft is None:
-            draft = Draft(chat_id=chat_id, state="category")
-            session.add(draft)
-            session.flush()
+        send_menu(session, chat_id, event_key, draft)
+        return
     elif draft is None:
         queue_message(session, chat_id, event_key, "أرسل /start لفتح بلاغ جديد.")
         return
     elif description == "/cancel":
-        session.delete(draft)
-        queue_message(
-            session, chat_id, event_key, "أُلغي البلاغ. أرسل /start لبدء بلاغ جديد."
-        )
+        prompt_for_cancellation(session, draft, event_key)
         return
     elif draft.state in DESCRIPTION_STATES:
         if 0 < len(description) <= MAX_DESCRIPTION_LENGTH and "\x00" not in description:
@@ -305,7 +429,6 @@ def handle_message(
 
 
 def submit_report(session: Session, draft: Draft) -> Report:
-    department_id = department_for_category(session, DEMO_MUNICIPALITY, draft.category)
     report = Report(
         municipality_id=DEMO_MUNICIPALITY,
         draft_id=draft.id,
@@ -313,16 +436,14 @@ def submit_report(session: Session, draft: Draft) -> Report:
         description=draft.description,
         latitude=draft.latitude,
         longitude=draft.longitude,
-        department_id=department_id,
+        provisional_department_id=department_for_category(
+            session, DEMO_MUNICIPALITY, draft.category
+        ),
     )
     draft.state = "submitted"
     session.add(report)
     session.flush()
-    session.add(
-        ReportEvent(
-            report_id=report.id, action="submitted", new_department_id=department_id
-        )
-    )
+    session.add(ReportEvent(report_id=report.id, action="submitted"))
     queue_message(
         session,
         draft.chat_id,
@@ -348,7 +469,7 @@ def submit_report(session: Session, draft: Draft) -> Report:
 
 
 def handle_callback(
-    session: Session, chat_id: int, event_key: str, data: str
+    session: Session, chat_id: int, event_key: str, data: str, deadline: datetime
 ) -> str | None:
     expired = "هذا الزر قديم. أرسل /start للمتابعة."
     try:
@@ -359,13 +480,36 @@ def handle_callback(
         return expired
 
     draft = session.get(Draft, draft_id)
-    if draft is None or draft.chat_id != chat_id or draft.version != draft_version:
+    if (
+        draft is None
+        or draft.chat_id != chat_id
+        or draft.version != draft_version
+        or draft.state == "expired"
+    ):
         return expired
-    if action == "confirm" and draft.state == "submitted":
+    if draft.state == "submitted":
+        if action != "confirm":
+            return expired
         report = session.scalars(
             select(Report).where(Report.draft_id == draft.id)
         ).one()
         return f"رقم المرجع: {report.reference}"
+    draft.expires_at = deadline
+    if action == "ask_cancel":
+        prompt_for_cancellation(session, draft, event_key)
+        return None
+    if action == "cancel_draft":
+        if not draft.cancel_requested:
+            return expired
+        session.delete(draft)
+        queue_message(
+            session, chat_id, event_key, "أُلغي البلاغ. أرسل /start لبدء بلاغ جديد."
+        )
+        return None
+    if action == "resume_draft":
+        draft.cancel_requested = False
+        send_prompt(session, event_key, draft)
+        return None
     if action in CATEGORIES and draft.state == "category":
         draft.category = action
         move_draft(draft, "description")
@@ -404,7 +548,9 @@ def handle_callback(
     return None
 
 
-def process_update(session: Session, update: Update, chat_id: int) -> dict:
+def process_update(
+    session: Session, update: Update, chat_id: int, draft_idle_timeout: timedelta
+) -> dict:
     statement = (
         insert(TelegramUpdate)
         .values(id=update.update_id)
@@ -421,14 +567,34 @@ def process_update(session: Session, update: Update, chat_id: int) -> dict:
     )
     # Serialize draft transitions even when Telegram sends separate updates at once.
     lock_chat(session, chat_id)
+    citizen = session.get(CitizenAccount, chat_id)
+    if citizen is not None and citizen.blocked:
+        return {"ok": True}
+    sender = update.callback_query.sender if update.callback_query else update.message.sender
+    locale = (sender.language_code or "")[:16] if sender else ""
+    if citizen is None:
+        session.add(CitizenAccount(telegram_user_id=chat_id, locale=locale or "ar"))
+    elif locale:
+        citizen.locale = locale
+    now = datetime.now(UTC)
+    deadline = now + draft_idle_timeout
+    draft = active_draft(session, chat_id)
+    expired = expire_if_idle(session, draft, now)
+    if expired:
+        draft = None
     event_key = f"update:{update.update_id}"
     callback = update.callback_query
     if callback:
-        status = handle_callback(session, chat_id, event_key, callback.data or "")
+        data = callback.data or ""
+        status = None
+        if data.startswith("menu:"):
+            handle_menu(session, chat_id, event_key, data.removeprefix("menu:"), draft, deadline)
+        else:
+            status = handle_callback(session, chat_id, event_key, data, deadline)
         response = {"method": "answerCallbackQuery", "callback_query_id": callback.id}
         if status:
             response["text"] = status
         return response
-    if update.message:
-        handle_message(session, chat_id, event_key, update.message)
+    if update.message and (not expired or (update.message.text or "").strip() == "/start"):
+        handle_message(session, chat_id, event_key, update.message, draft, deadline)
     return {"ok": True}

@@ -1,4 +1,5 @@
 import re
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -9,6 +10,7 @@ from balagh.models import (
     Municipality,
     Report,
     ReportEvent,
+    StaffSession,
     StaffUser,
 )
 from balagh.staff import password_hasher
@@ -45,6 +47,47 @@ def sign_in(client):
     return response
 
 
+def test_logout_revokes_a_previously_issued_staff_cookie(client, sessions):
+    seed_staff(sessions)
+    sign_in(client)
+    issued_cookie = client.cookies.get("balagh_staff")
+    logout = client.post(
+        "/staff/logout",
+        data={"csrf_token": csrf(client.get("/staff"))},
+        follow_redirects=False,
+    )
+    assert logout.status_code == 303
+    client.cookies.set("balagh_staff", issued_cookie)
+    queue = client.get("/staff", follow_redirects=False)
+    assert queue.status_code == 303 and queue.headers["location"] == "/staff/login"
+    with sessions() as session:
+        audit = session.scalars(select(StaffSession)).one()
+        assert len(audit.token_hash) == 64 and audit.revoked_at is not None
+
+
+def test_server_side_session_expiry_requires_staff_to_sign_in_again(client, sessions):
+    seed_staff(sessions)
+    sign_in(client)
+    with sessions.begin() as session:
+        issued = session.scalars(select(StaffSession)).one()
+        issued.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    response = client.get("/staff", follow_redirects=False)
+    assert response.status_code == 303
+    assert response.headers["location"] == "/staff/login"
+
+
+def test_deactivated_staff_cannot_sign_in_or_reuse_their_session(client, sessions):
+    seed_staff(sessions)
+    sign_in(client)
+    with sessions.begin() as session:
+        session.scalars(select(StaffUser)).one().active = False
+    assert client.get("/staff", follow_redirects=False).status_code == 403
+    form = {"username": "reviewer", "password": PASSWORD, "csrf_token": csrf(client.get("/staff/login"))}
+    assert client.post("/staff/login", data=form).status_code == 401
+    with sessions() as session:
+        assert session.scalars(select(StaffSession)).one().revoked_at is not None
+
+
 def routing_target(sessions):
     with sessions() as session:
         report = session.scalars(select(Report)).one()
@@ -68,7 +111,9 @@ def test_reviewer_corrects_department_and_can_read_the_saved_audit(
     assert report.status_code == 200
     assert "31.531100, 35.095000" in report.text
     assert "Pending" in report.text
-    assert "Assigned to Water by category" in report.text
+    assert "Provisional department" in queue.text
+    assert "Provisional routing to Water by category" in report.text
+    assert initial_department_id is None
     route = {"csrf_token": csrf(report), "version": 1, "department_id": department_id}
     assert (
         client.post(
@@ -78,7 +123,7 @@ def test_reviewer_corrects_department_and_can_read_the_saved_audit(
     )
     refreshed = client.get(detail_url)
     assert refreshed.status_code == 200
-    assert "Water → Roads" in refreshed.text
+    assert "Unassigned → Roads" in refreshed.text
     assert "by reviewer" in refreshed.text
     assert refreshed.headers["cache-control"] == "no-store"
     with sessions() as session:
@@ -101,7 +146,7 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
     with sessions.begin() as session:
         reports = session.execute(
             select(Report, Department.code).join(
-                Department, Report.department_id == Department.id
+                Department, Report.provisional_department_id == Department.id
             )
         ).all()
         assert {report.category: code for report, code in reports} == {
@@ -111,7 +156,7 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
         references = {report.category: report.reference for report, _ in reports}
         by_category = {report.category: report for report, _ in reports}
         water_report = by_category["water"]
-        water_report.department_id = by_category["roads"].department_id
+        water_report.department_id = by_category["roads"].provisional_department_id
         water_report.status = "in_progress"
     all_reports = client.get("/staff")
     roads = client.get("/staff", params={"category": "roads"})

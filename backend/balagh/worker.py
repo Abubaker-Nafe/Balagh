@@ -13,10 +13,19 @@ from sqlalchemy.orm import Session, aliased, sessionmaker
 from balagh.config import Settings
 from balagh.db import open_database
 from balagh.groq import GroqClient
-from balagh.intake import finish_transcription, transcription_draft
+from balagh.intake import (
+    expire_next_idle_draft,
+    finish_transcription,
+    transcription_draft,
+)
 from balagh.jobs import JobError
 from balagh.media import GroqMediaProvider, MediaProcessor
-from balagh.models import ReportPhoto, TelegramJob
+from balagh.models import (
+    CitizenAccount,
+    ReportPhoto,
+    TelegramDeliveryAttempt,
+    TelegramJob,
+)
 from balagh.telegram import TelegramClient
 from balagh.triage.embeddings import EmbeddingUnavailable, FastEmbedProvider
 from balagh.triage.evidence import GroqEvidenceProvider
@@ -25,11 +34,12 @@ from balagh.triage.workflow import TriageResult, TriageWorkflow
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=60)
+REPORT_NOTICE_RETRY_SECONDS = 300
 logger = logging.getLogger(__name__)
 
 
 class MessageSender(Protocol):
-    def send_message(self, payload: dict[str, Any]) -> None: ...
+    def send_message(self, payload: dict[str, Any]) -> int | None: ...
 
 
 @dataclass(frozen=True)
@@ -47,13 +57,17 @@ def claim_next(
 ) -> Claim | None:
     supported = TelegramJob.kind.in_(kinds) if kinds is not None else true()
     expired = and_(TelegramJob.state == "sending", TelegramJob.lease_until <= now)
+    cycle_attempts = TelegramJob.attempts - TelegramJob.retry_from_attempt
     exhausted = session.scalars(
         select(TelegramJob)
-        .where(supported, expired, TelegramJob.attempts >= MAX_ATTEMPTS)
+        .where(supported, expired, cycle_attempts >= MAX_ATTEMPTS)
         .with_for_update(skip_locked=True)
     ).all()
     for job in exhausted:
-        finish_job(session, job, now, JobError("Job lease expired", retryable=False))
+        finish_job(
+            session, job, now, JobError("Job lease expired", retryable=False),
+            lease_expired=True,
+        )
     ready = and_(TelegramJob.state == "pending", TelegramJob.run_at <= now)
     photo_job = aliased(TelegramJob)
     photo_in_progress = (
@@ -70,7 +84,7 @@ def claim_next(
         select(TelegramJob)
         .where(
             supported,
-            TelegramJob.attempts < MAX_ATTEMPTS,
+            cycle_attempts < MAX_ATTEMPTS,
             or_(ready, expired),
             or_(TelegramJob.kind != "triage", ~photo_in_progress),
         )
@@ -80,6 +94,8 @@ def claim_next(
     )
     if job is None:
         return None
+    if job.state == "sending":
+        record_delivery_attempt(session, job, now, "lease_expired")
     job.state = "sending"
     job.attempts += 1
     job.lease_until = now + LEASE_DURATION
@@ -97,23 +113,55 @@ def claimed_job(session: Session, claim: Claim) -> TelegramJob | None:
     )
 
 
+def record_delivery_attempt(
+    session: Session,
+    job: TelegramJob,
+    now: datetime,
+    outcome: str,
+    message_id: int | None = None,
+) -> None:
+    if job.kind == "message":
+        session.add(
+            TelegramDeliveryAttempt(
+                job_id=job.id,
+                attempt=job.attempts,
+                recorded_at=now,
+                outcome=outcome,
+                telegram_message_id=message_id,
+            )
+        )
+
+
 def finish_job(
     session: Session,
     job: TelegramJob,
     now: datetime,
     error: JobError | None,
     result: str | TriageResult | None = None,
+    *,
+    message_id: int | None = None,
+    lease_expired: bool = False,
 ) -> None:
     job.lease_token = None
     job.lease_until = None
     job.last_error = str(error) if error else None
-    if error is not None and error.retryable and job.attempts < MAX_ATTEMPTS:
+    cycle_attempts = job.attempts - job.retry_from_attempt
+    if error is not None and error.retryable and cycle_attempts < MAX_ATTEMPTS:
         job.state = "pending"
-        retry_seconds = max(5 * 2 ** (job.attempts - 1), error.retry_after)
+        base_delay = (
+            REPORT_NOTICE_RETRY_SECONDS
+            if job.kind == "message" and job.report_id is not None
+            else 5
+        )
+        retry_seconds = max(base_delay * 2 ** (cycle_attempts - 1), error.retry_after)
         job.run_at = now + timedelta(seconds=retry_seconds)
+        record_delivery_attempt(session, job, now, "retry")
         return
     job.state = "failed" if error else "sent"
     job.sent_at = None if error else now
+    record_delivery_attempt(
+        session, job, now, "lease_expired" if lease_expired else job.state, message_id
+    )
     if job.kind == "transcribe":
         finish_transcription(session, job, result if isinstance(result, str) else None)
     elif job.kind == "observe_photo" and isinstance(result, str):
@@ -128,10 +176,12 @@ def finish_claim(
     now: datetime,
     error: JobError | None,
     result: str | TriageResult | None = None,
+    *,
+    message_id: int | None = None,
 ) -> None:
     job = claimed_job(session, claim)
     if job is not None:
-        finish_job(session, job, now, error, result)
+        finish_job(session, job, now, error, result, message_id=message_id)
 
 
 def process_media(
@@ -176,15 +226,24 @@ def deliver_next(
     if triage is not None:
         kinds.append("triage")
     with sessions.begin() as session:
-        claim = claim_next(session, datetime.now(UTC), tuple(kinds))
+        now = datetime.now(UTC)
+        expired_draft = expire_next_idle_draft(session, now)
+        claim = claim_next(session, now, tuple(kinds))
     if claim is None:
-        return False
+        return expired_draft
 
     error = None
     result = None
+    message_id = None
     try:
         if claim.kind == "message":
-            sender.send_message(claim.payload)
+            recipient_id = claim.payload.get("chat_id")
+            if isinstance(recipient_id, int):
+                with sessions() as session:
+                    citizen = session.get(CitizenAccount, recipient_id)
+                    if citizen is not None and citizen.blocked:
+                        raise JobError("Citizen access is blocked", retryable=False)
+            message_id = sender.send_message(claim.payload)
         elif (
             claim.kind == "triage"
             and triage is not None
@@ -200,7 +259,7 @@ def deliver_next(
     except JobError as exc:
         error = exc
     with sessions.begin() as session:
-        finish_claim(session, claim, datetime.now(UTC), error, result)
+        finish_claim(session, claim, datetime.now(UTC), error, result, message_id=message_id)
     return True
 
 

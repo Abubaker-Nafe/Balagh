@@ -3,14 +3,16 @@ from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
+from sqlalchemy import select
 
-from balagh.intake import CATEGORIES
-from balagh.models import Report, ReportEvent, ReportStatus
+from balagh.intake import CATEGORIES, PUBLIC_STATUS, queue_message
+from balagh.models import CitizenAccount, Draft, Report, ReportEvent, ReportStatus
 from balagh.staff import (
     DatabaseSession,
     PageReviewer,
     Reviewer,
     report_listing,
+    require_action,
     scoped_report,
     templates,
     verify_csrf,
@@ -92,6 +94,8 @@ def change_report_status(
 ):
     verify_csrf(request, csrf_token)
     report = scoped_report(session, reviewer, report_id, lock=True)
+    if "closed" in (status, report.status):
+        require_action(reviewer, "close")
     if report.status_version != status_version:
         raise HTTPException(
             status_code=409,
@@ -99,19 +103,33 @@ def change_report_status(
         )
     if report.status != status:
         now = datetime.now(UTC)
-        session.add(
-            ReportEvent(
+        event = ReportEvent(
                 report_id=report.id,
                 actor_id=reviewer.id,
                 action="status_changed",
                 previous_status=report.status,
                 new_status=status,
                 created_at=now,
-            )
         )
+        session.add(event)
+        if "closed" in (report.status, status):
+            # A decision prepared before closure cannot be applied after reopening.
+            report.version += 1
         report.status = status
         report.status_version += 1
         report.closed_at = now if status == "closed" else None
+        recipient = session.scalar(
+            select(CitizenAccount.telegram_user_id)
+            .join(Draft, Draft.chat_id == CitizenAccount.telegram_user_id)
+            .where(Draft.id == report.draft_id, CitizenAccount.blocked.is_(False))
+        )
+        if recipient is not None:
+            session.flush()
+            queue_message(
+                session, recipient, f"status:{event.id}",
+                f"تحديث البلاغ {report.reference}: {PUBLIC_STATUS[status]}.",
+                report_id=report.id,
+            )
         session.commit()
     return RedirectResponse(
         request.url_for("report_detail", report_id=report_id).path, status_code=303

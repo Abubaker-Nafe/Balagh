@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Notifications · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Notification recovery</h1></header>
+<section class="panel detail-panel">
+  {% if rows %}
+  <ul class="history">
+    {% for job, report_id in rows %}
+    <li>
+      <a href="/staff/reports/{{ report_id }}">BLG-{{ "%06d"|format(report_id) }}</a>
+      <span class="status-chip status-{{ job.state }}">{{ job.state|capitalize }}</span>
+      <p>{{ job.attempts }} delivery attempts</p>
+      {% if history.get(job.id) %}
+      <ol>
+        {% for attempt in history[job.id] %}
+        <li>{{ attempt.outcome|replace("_", " ")|capitalize }} · {{ attempt.recorded_at.strftime("%d %b %Y, %H:%M %Z") }}</li>
+        {% endfor %}
+      </ol>
+      {% endif %}
+      {% if job.state == "failed" %}
+      <form method="post" action="/staff/notifications/{{ job.id }}/retry">
+        <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+        <input type="hidden" name="attempts" value="{{ job.attempts }}">
+        <button class="secondary-button" type="submit">Retry notification</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>No failed or manually retried report notifications.</p>
+  {% endif %}
+</section>
+{% endblock %}

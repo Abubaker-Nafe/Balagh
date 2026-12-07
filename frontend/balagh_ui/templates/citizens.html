@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Citizen access · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Citizen access</h1></header>
+<section class="panel detail-panel">
+  <ul class="history">
+    {% for account in accounts %}
+    <li>
+      <strong>{{ account.telegram_user_id }}</strong>
+      <p>{{ account.locale }} · {{ "Blocked" if account.blocked else "Active" }}</p>
+      <form method="post" action="/staff/citizens/{{ account.telegram_user_id }}/access">
+        <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+        <button class="secondary-button" name="blocked" value="{{ 'false' if account.blocked else 'true' }}">
+          {{ "Unblock" if account.blocked else "Block" }}
+        </button>
+      </form>
+    </li>
+    {% else %}
+    <li>No citizen accounts yet.</li>
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

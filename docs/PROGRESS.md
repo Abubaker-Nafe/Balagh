@@ -1,17 +1,14 @@
 # Balagh progress
 
-Last updated 2026-12-05. Phase 1 was verified at `074a7b0`. Phase 2 was committed at `1d3b28b`. Phase 4 was committed at `b5adaac`. HTTPS staging uses Supabase at revision `0005`.
+Last updated 2026-12-07. Batches 1 and 2 are in the working tree on `main`, based on `ba4c706`. The last recorded staging check was on Supabase revision `0005`. Local verification reached `0013`.
 
 ## Current checkpoint
 
-- **Latest verified phase** Phase 4. AI evaluation.
-- **Latest changes** Evaluated text, text with photo observations, and duplicate ranking on 30 labeled cases. The hybrid ranked 7 of 9 labeled duplicates in the top three and produced false matches on 5 of 15 negative cases. Lexical ranking found 4 of 9 and produced one false-match case. Staging uses lexical ranking. [Evaluation results](../evals/RESULTS.md)
-- **Staff interface** The Roads and Water cards list active reports with separate Open and In progress counts. Staff can change a report's status, and every change appears in its audit. History shows closed reports with inclusive UTC closure date, category, and description filters.
-- **Hosted database** The API and worker use Supabase PostgreSQL through its Session pooler. Both local test reports, their references, and their audit history were transferred. The local database container is stopped and its volume is retained.
-- **Local testing reset** Cleared the 10 prior reports and their drafts and processing records. The staff queue was empty after the reset, and the Telegram webhook reached the healthy API.
-- **Verified locally** The staff workflow acceptance command passed 19 tests. All 60 regression tests and Ruff passed. A disposable database passed the upgrade from `0004` to `0005`, the closure backfill for a repaired report, and the schema drift check.
-- **Verified with live providers** The six tuning cases and 24 held-out cases completed with live Groq and a locally cached multilingual embedding model in Linux Docker. The photo variant yielded 20/24 exact priority outcomes compared with 17/24 from text.
-- **Next** Phase 5, task 5.1. See [HANDOFF.md](HANDOFF.md).
+- **Phase 5** D1 staff approval and D2 evidence grounding passed automated checks. User manual checks remain pending. D3 needs explicit approval for the compute host, staging database migration, and dedicated bot webhook.
+- **Pilot work** P1 role scope and account administration, P2 department create/rename, P3 citizen identity and menu, P4 status notice and Admin recovery, and P8A's initial assignment passed local checks. The full pilot workflow, categories and targets, citizen website, and grounded public Q&A are open.
+- **Regression** 87 tests and Ruff passed. Upgrade checks on disposable PostgreSQL 17 reached `0013` without drift and preserved legacy records, including the historical system attribution.
+- **Manual verification** The [local preview](../README.md#local-batch-walkthrough) uses fixture providers and a disposable database. Live Telegram, Groq, hosted migration, exact-revision CI, and the D3 recovery rehearsal remain pending. The earlier [evaluation results](../evals/RESULTS.md) are retained as historical evidence.
+- **Next** Follow [HANDOFF.md](HANDOFF.md). Continue with P2 category configuration and targets while D3 awaits approval.
 
 | Phase | State | Latest verification |
 | --- | --- | --- |
@@ -19,7 +16,12 @@ Last updated 2026-12-05. Phase 1 was verified at `074a7b0`. Phase 2 was committe
 | 2. Voice and photo intake | Verified | Live speech and photo report `BLG-000004`, simulated adapter failure and text fallback, staff sign-in, and full regression passed. |
 | 3. Agent triage | Verified | 15 acceptance tests, 48 full regressions, migration `0003`, and the live Groq and staff walkthrough passed. |
 | 4. AI evaluation | Verified | Fixed tuning and held-out runs, fixture tests, 56 passing regressions, and a verified Supabase staging upgrade. [Evaluation results](../evals/RESULTS.md) |
-| 5. Deployment and demo | Not started | Pending |
+| 5. Deployment and demo | In progress | D1 and D2 automated checks passed. Manual preview pending. D3 is blocked on hosted authorization. |
+| P1. Staff identity and authorization | In progress | Role and account checks passed on the staff pages. Manual verification, pilot SPA, and versioned API are open. |
+| P2. Categories and targets | In progress | Admin department creation and rename passed. Active category catalog, mappings, and targets remain. |
+| P3. Citizen identity and draft recovery | In progress | Numeric account, locale, blocking, draft resume, and menu tests passed. Manual verification and the P9/P14 services are open. |
+| P4. Notification delivery | In progress | Status notices, attempt ledger, and Admin retry passed locally. Remaining pilot event integration and hosted delivery remain. |
+| P8A. Assignment and work start | In progress | Department employee assignment with reason and assigned-only progress passed. Acceptance transition and targets remain. |
 
 Use **Not started**, **In progress**, **Blocked**, or **Verified**. Keep a phase **In progress** while required checks remain pending. Use **Verified** after all required checks have passed.
 
@@ -68,6 +70,44 @@ Add a row for each required run or walkthrough. Include the date and implementat
 | 2026-12-05 | Staff status and History | Ruff, `python -m pytest -q tests/test_staff_workflow.py tests/test_staff.py tests/test_duplicates.py`, full pytest, and legacy fixture migration from `0004` to `0005` | Working tree based on `b5adaac` and disposable PostgreSQL 17 | 19 targeted tests and 60 total tests passed. Verified reviewer audit, stale form handling, reopening, combined filters, closure before a recurrence, and the backfill of a previously repaired report. Alembic found no drift. |
 | 2026-12-05 | Staff workflow staging | Compose restart, Alembic head and drift check, public HTTPS health, webhook status, and authenticated Chrome | Supabase and the existing HTTPS tunnel | Revision `0005` running on the API and worker with four reports on Supabase. Chrome verified the status form, History navigation and combined filters, and layout from 320 to 1440 pixels. Both health endpoints passed and Telegram reported zero pending updates or delivery errors. |
 | 2026-12-05 | WSL memory diagnosis | Windows process working sets, `wsl --list --running --verbose`, `docker stats --no-stream`, and Docker WSL `/proc/meminfo` | WSL 3.0.5 and Docker Desktop on the development workstation | Docker Desktop was the only running distribution. Windows reported around 2 GiB for the WSL VM. The three Balagh containers reported about 215 MiB combined after Docker's cache adjustment. The Linux guest reported about 4.5 GiB of file cache. These measurements point to VM and file cache usage. A WSL restart would interrupt the active tunnel. [WSL memory settings](https://learn.microsoft.com/en-us/windows/wsl/wsl-config) |
+
+## Batch 1 verification
+
+| Date | Phase and task | Command or scenario | Revision or environment | Observed result |
+| --- | --- | --- | --- | --- |
+| 2026-12-07 | D1 automated | `python -B -m pytest -q -p no:cacheprovider tests/test_triage.py tests/test_intake.py tests/test_staff.py tests/test_staff_workflow.py tests/test_multimedia.py tests/test_worker.py tests/test_duplicates.py` | Batch working tree, disposable PostgreSQL 17 | 61 passed. Pending state, provisional placement, concurrent Apply, Dismiss audit, policy and mapping changes, closure, and denied decisions. |
+| 2026-12-07 | D2 automated | `python -B -m pytest -q -p no:cacheprovider tests/test_eval.py tests/test_triage.py` | Fixture evidence and fixed F03/F17 corpus | 28 passed after adding coverage for different named schools and an unrelated obstruction. F17 abstained. F03 still proposed High. |
+| 2026-12-07 | P1 automated | `python -B -m pytest -q -p no:cacheprovider tests/test_staff.py tests/test_staff_workflow.py tests/test_triage.py` | Disposable PostgreSQL 17, local staff routes | 35 passed, including revoked cookie replay, session expiry, deactivation, and unchanged basic staff scope. |
+| 2026-12-07 | P3 automated | `python -B -m pytest -q -p no:cacheprovider tests/test_intake.py tests/test_multimedia.py` | Mock Telegram webhooks and provider fixtures | 24 passed. The old immediate-cancel regression was updated to send confirmation. The rerun also verifies a late voice result cannot revive the canceled draft. |
+| 2026-12-07 | P4 automated | `python -B -m pytest -q -p no:cacheprovider tests/test_worker.py` | Mock Telegram sender, disposable PostgreSQL 17 | 6 passed. Verified acknowledgement IDs, retries at the report-notice intervals, expired leases, and survival of committed data. |
+| 2026-12-07 | Batch automated | `python -B -m pytest -q -p no:cacheprovider` and `ruff check --no-cache backend frontend evals tests` | Local Python, disposable PostgreSQL 17 and fixture providers | 82 passed with one dependency deprecation warning. Ruff passed. |
+| 2026-12-07 | Batch schema and Compose | `alembic upgrade head`, `alembic current`, `alembic check`, `python -B -m pytest -q -p no:cacheprovider tests/test_migrations.py`, and base and Supabase Compose `config -q` | Disposable PostgreSQL 17 and example Compose settings | `0009 (head)` and no schema drift. Legacy upgrade and rollback/re-upgrade round-trip passed on the compatibility fixture. Both Compose configs passed. |
+| 2026-12-07 | Batch local HTTP | `python -B tests/manual_preview.py` with a fresh disposable preview database | Loopback, fixture providers | Health, staff login, pending F03, and F17 abstention passed over HTTP. |
+| 2026-12-07 | Batch manual and hosted | [Local walkthrough](../README.md#local-batch-walkthrough) and D3 rehearsal | User browser and approved staging still pending | Await the user's manual result. D3 needs approval of a host, data target, test credentials, and live actions. |
+
+## Batch 2 verification
+
+| Date | Phase and task | Command or scenario | Environment and observed result |
+| --- | --- | --- | --- |
+| 2026-12-07 | P1 targeted role scope | `python -B -m pytest -q -p no:cacheprovider tests/test_staff_scope.py tests/test_staff.py tests/test_staff_workflow.py tests/test_triage.py tests/test_duplicates.py` | 44 passed on the first scope slice in disposable PostgreSQL. Included direct denial across reports and department boundaries. |
+| 2026-12-07 | P3 and P4 targeted | `python -B -m pytest -q -p no:cacheprovider tests/test_intake.py tests/test_multimedia.py tests/test_worker.py tests/test_notifications.py tests/test_staff_workflow.py` | 35 passed. Owned report menu, blocked admission, status event and retry audit, preserved delivery attempts, and foreign recovery denial. |
+| 2026-12-07 | P1 and P2 targeted | `python -B -m pytest -q -p no:cacheprovider tests/test_staff_scope.py tests/test_staff.py` | 14 passed. Staff creation, deactivation, revocation, department editing, Admin bootstrap, and scoped assignments. |
+| 2026-12-07 | Full regression and migration | `python -B -m pytest -q -p no:cacheprovider`, `python -B -m pytest -q -p no:cacheprovider tests/test_migrations.py`, `ruff check --no-cache backend frontend evals tests` | 87 passed, one dependency deprecation warning. Legacy upgrade and rollback/re-upgrade fixture passed to `0013`. Ruff passed. |
+| 2026-12-07 | Fresh schema and config | `alembic upgrade head`, `alembic current`, `alembic check`, and both Compose `config -q` checks | Disposable PostgreSQL reached `0013 (head)` with zero schema drift. Both Compose configs passed using example settings. |
+| 2026-12-07 | Configured local preview | `python -B tests/manual_preview.py --role admin --port 28009` | Loopback HTTP login used the configured reviewer settings. Admin pages, retry, replay conflict, and pending F03 passed. Port 8009 was occupied. |
+| 2026-12-07 | Manual and hosted | [Local batch walkthrough](../README.md#local-batch-walkthrough) and D3 | Both batches' user checks are pending. Hosted deployment, migration, webhook, and release CI are pending approval or verification. |
+
+## Queue and bot follow-up
+
+| Check | Result |
+| --- | --- |
+| Role-specific queue tests | 19 targeted and 89 total tests passed. Roads Heads and Employees see only the Roads card, including authorized reports originally submitted under another category. The municipal Admin view retains both cards. User verification remains pending. |
+| 2026-12-07 local preview refresh | Port `28009` was serving a Python process started before the queue fix. The stale handler left both cards visible with blank headings. Restarted the preview on the same port with the current worktree and its existing disposable database at revision `0013`. All three preview staff accounts and four reports remained. The Admin HTTP check showed correctly titled Roads and Water cards. A separate Roads Employee HTTP check on disposable data showed one Roads card, no category tabs, and HTTP 404 for a Water report. User sign-in with the existing Roads account remains pending. |
+| 2026-12-07 queue regression rerun | `python -B -m pytest -q -p no:cacheprovider tests/test_staff_scope.py tests/test_staff.py tests/test_staff_workflow.py` passed 19 tests. The same command without file arguments passed 89 tests. Both ran against disposable loopback PostgreSQL with Telegram and Groq credentials disabled and emitted one dependency deprecation warning. |
+| 2026-12-07 single-card layout | The staff stylesheet centers a lone queue card. The local preview served the updated stylesheet and cache version. Headless Chrome verified centering at desktop and narrow widths and confirmed that two cards sit side by side on desktop and stack at the narrow width. |
+| Telegram diagnosis | The registered Quick Tunnel hostname failed DNS resolution, and Telegram reported HTTP 530 with three queued updates at the recovery preflight. The local API returned HTTP 200 and could read Supabase revision `0005`. |
+| 2026-12-07 live recovery | Started replacement container `balagh-tunnel-recovery-wamw7x` on the local Compose network, verified HTTPS health, and used `python -m balagh set-webhook` in the running API to register it. Telegram showed zero pending updates and no delivery error. Supabase recorded three additional updates and three reply jobs sent. HTTPS health still passed after stopping the failed tunnel. |
+| Deployment status | The live recovery used the existing Windows Compose API and worker with Supabase at revision `0005`. The user is comfortable with a Supabase migration as part of a compatible build update. D3 hosting and candidate-build verification remain pending. |
 
 ## Sign-in photograph
 

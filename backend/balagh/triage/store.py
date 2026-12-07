@@ -10,13 +10,12 @@ from balagh.models import (
     DuplicateDecision,
     PolicyRule,
     Report,
-    ReportEvent,
     ReportPhoto,
     TelegramJob,
     TriageAnalysis,
 )
 from balagh.triage.duplicates import MATCH_WINDOW
-from balagh.triage.workflow import TriageInput, TriageResult
+from balagh.triage.workflow import TriageInput, TriageResult, policy_snapshot
 
 
 def latest_triage_job(session: Session, report_id: int) -> TelegramJob | None:
@@ -85,6 +84,7 @@ def save_triage(session: Session, job: TelegramJob, result: TriageResult) -> Non
         report_version=result.report_version,
         department_id=result.department_id,
         policy_rule_id=result.policy_rule_id,
+        policy_snapshot=result.policy_snapshot,
         review_reason=result.review_reason,
         observations=[asdict(observation) for observation in result.observations],
     )
@@ -94,58 +94,20 @@ def save_triage(session: Session, job: TelegramJob, result: TriageResult) -> Non
         DuplicateCandidate(analysis_id=job.id, **asdict(candidate))
         for candidate in result.candidates
     )
-    if analysis.review_reason or analysis.policy_rule_id is None:
-        return
 
-    report = session.get_one(Report, job.report_id, with_for_update=True)
-    if report.version != analysis.report_version:
-        return
-    if report.status == "closed":
-        analysis.review_reason = "The report was closed before automatic approval."
-        return
-    if report.priority is not None or report.department_id not in (
-        None,
-        analysis.department_id,
+
+def suggestion_is_current(
+    session: Session, report: Report, analysis: TriageAnalysis, policy: PolicyRule | None
+) -> bool:
+    if report.status == "closed" or report.version != analysis.report_version:
+        return False
+    if analysis.policy_rule_id is not None and (
+        policy is None
+        or not policy.active
+        or policy.category not in (None, report.category)
+        or analysis.policy_snapshot != policy_snapshot(policy)
     ):
-        analysis.review_reason = (
-            "This report has an existing priority or routing correction."
-        )
-        return
-
-    policy = session.get_one(
-        PolicyRule, analysis.policy_rule_id, with_for_update={"read": True}
-    )
-    supported = {
-        observation.fact
-        for observation in result.observations
-        if observation.assessment == "present"
-    }
-    mapped_department = department_for_category(
+        return False
+    return analysis.department_id == department_for_category(
         session, report.municipality_id, report.category
     )
-    if (
-        not policy.active
-        or policy.category not in (None, report.category)
-        or not set(policy.conditions) <= supported
-        or mapped_department is None
-        or mapped_department != analysis.department_id
-    ):
-        analysis.review_reason = (
-            "Confirm the current policy and department before applying this suggestion."
-        )
-        return
-
-    session.add(
-        ReportEvent(
-            report_id=report.id,
-            analysis_id=analysis.job_id,
-            action="triage_auto_approved",
-            previous_department_id=report.department_id,
-            new_department_id=mapped_department,
-            previous_priority=report.priority,
-            new_priority=policy.priority,
-        )
-    )
-    report.department_id = mapped_department
-    report.priority = policy.priority
-    report.version += 1

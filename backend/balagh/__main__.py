@@ -3,13 +3,14 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
+from sqlalchemy import and_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from balagh.config import Settings
 from balagh.db import open_database
 from balagh.intake import Update
-from balagh.models import DEMO_MUNICIPALITY, StaffUser
+from balagh.models import DEMO_MUNICIPALITY, Municipality, StaffUser
 from balagh.staff import password_hasher
 from balagh.telegram import TelegramClient, TelegramError
 from balagh.triage.demo import seed_triage_demo
@@ -46,16 +47,40 @@ def seed_reviewer(settings: Settings) -> None:
     statement = statement.on_conflict_do_update(
         index_elements=["username"],
         set_={"password_hash": password_hash, "role": "reviewer", "active": True},
-        where=StaffUser.municipality_id == DEMO_MUNICIPALITY,
+        where=and_(StaffUser.municipality_id == DEMO_MUNICIPALITY, StaffUser.role == "reviewer"),
     ).returning(StaffUser.id)
     engine = open_database(settings.database_url, settings.database_schema)
     try:
         with Session(engine) as session, session.begin():
             if session.scalar(statement) is None:
-                raise SystemExit("That username belongs to another municipality.")
+                raise SystemExit("That username belongs to an existing non-reviewer or another municipality.")
     finally:
         engine.dispose()
     print("Demo reviewer ready.")
+
+
+def seed_admin(settings: Settings) -> None:
+    username = settings.pilot_admin_username.strip().casefold()
+    password = settings.pilot_admin_password.get_secret_value()
+    if not 0 < len(username) <= 80 or not 12 <= len(password) <= 256:
+        raise SystemExit("Set PILOT_ADMIN_USERNAME and a 12–256 character PILOT_ADMIN_PASSWORD.")
+    engine = open_database(settings.database_url, settings.database_schema)
+    try:
+        with Session(engine) as session, session.begin():
+            session.get_one(Municipality, DEMO_MUNICIPALITY, with_for_update=True)
+            if session.scalar(select(StaffUser.id).where(
+                StaffUser.municipality_id == DEMO_MUNICIPALITY, StaffUser.role == "admin"
+            ).limit(1)) is not None:
+                raise SystemExit("A municipal Admin already exists.")
+            statement = insert(StaffUser).values(
+                municipality_id=DEMO_MUNICIPALITY, username=username,
+                password_hash=password_hasher.hash(password), role="admin", active=True,
+            ).on_conflict_do_nothing(index_elements=["username"]).returning(StaffUser.id)
+            if session.scalar(statement) is None:
+                raise SystemExit("That username is unavailable.")
+    finally:
+        engine.dispose()
+    print("Municipal Admin ready.")
 
 
 def show_test_chats(telegram: TelegramClient) -> None:
@@ -113,6 +138,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("prepare-supabase")
     commands.add_parser("seed-reviewer")
+    commands.add_parser("seed-admin")
     commands.add_parser("seed-triage-demo")
     commands.add_parser("test-chats")
     webhook = commands.add_parser("set-webhook")
@@ -125,6 +151,9 @@ def main() -> None:
         return
     if args.command == "seed-reviewer":
         seed_reviewer(settings)
+        return
+    if args.command == "seed-admin":
+        seed_admin(settings)
         return
     if args.command == "seed-triage-demo":
         seed_triage_demo(settings)

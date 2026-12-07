@@ -264,6 +264,11 @@ button { cursor: pointer; }
   gap: 1rem;
 }
 .category-card { min-width: 0; }
+.category-grid > .category-card:only-child {
+  grid-column: 1 / -1;
+  width: min(100%, 40rem);
+  justify-self: center;
+}
 .category-header {
   display: flex;
   flex-wrap: wrap;

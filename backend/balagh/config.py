@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,9 +15,12 @@ class Settings(BaseSettings):
     staff_secure_cookie: bool = True
     demo_reviewer_username: str = ""
     demo_reviewer_password: SecretStr = SecretStr("")
+    pilot_admin_username: str = ""
+    pilot_admin_password: SecretStr = SecretStr("")
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_webhook_secret: SecretStr = SecretStr("")
     telegram_test_chat_ids: str = ""
+    draft_idle_minutes: int = Field(default=30, ge=1, le=1440)
     groq_api_key: SecretStr = SecretStr("")
     groq_asr_model: str = "whisper-large-v3"
     groq_vision_model: str = "qwen/qwen3.8-27b"

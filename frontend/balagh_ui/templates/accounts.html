@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% macro access_fields(role, selected_department) %}
+<div class="form-field">
+  <label>Role
+    <select name="role" required>
+      {% for value in roles %}<option value="{{ value }}"{% if value == role %} selected{% endif %}>{{ value|capitalize }}</option>{% endfor %}
+    </select>
+  </label>
+</div>
+<div class="form-field">
+  <label>Department
+    <select name="department_id">
+      <option value="">Municipality-wide (Admin)</option>
+      {% for department in departments %}<option value="{{ department.id }}"{% if department.id == selected_department %} selected{% endif %}>{{ department.name }}</option>{% endfor %}
+    </select>
+  </label>
+</div>
+{% endmacro %}
+{% block title %}Staff accounts · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Staff accounts</h1><a href="/staff/departments">Manage departments</a></header>
+<div class="category-grid">
+  <section class="panel detail-panel">
+    <h2>Create account</h2>
+    <form method="post" action="/staff/accounts">
+      <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+      <div class="form-field"><label>Username <input name="username" maxlength="80" required></label></div>
+      <div class="form-field"><label>Password <input name="password" type="password" minlength="12" maxlength="256" autocomplete="new-password" required></label></div>
+      {{ access_fields("employee", none) }}
+      <button class="primary-button" type="submit">Create staff account</button>
+    </form>
+  </section>
+  <section class="panel detail-panel">
+    <h2>Municipal staff</h2>
+    <ul class="history">
+      {% for user in users %}
+      <li>
+        <strong>{{ user.username }}</strong>
+        <p>{{ user.role|capitalize }} · {{ "Active" if user.active else "Inactive" }}</p>
+        {% if user.id != reviewer.id and user.role != "reviewer" %}
+        <details>
+          <summary>Edit access</summary>
+          <form method="post" action="/staff/accounts/{{ user.id }}">
+            <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+            {{ access_fields(user.role, user.department_id) }}
+            <div class="form-field">
+              <label>Account status
+                <select name="active">
+                  <option value="true"{% if user.active %} selected{% endif %}>Active</option>
+                  <option value="false"{% if not user.active %} selected{% endif %}>Inactive</option>
+                </select>
+              </label>
+            </div>
+            <button class="secondary-button" type="submit">Save access</button>
+          </form>
+        </details>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+</div>
+{% endblock %}

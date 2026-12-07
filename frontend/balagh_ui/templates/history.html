@@ -55,7 +55,7 @@
       <p class="report-summary" dir="auto">{{ report.description|truncate(250) }}</p>
       <dl class="queue-report-fields">
         <div>
-          <dt>Department</dt>
+          <dt>{{ "Provisional department" if department and report.department_id is none else "Official department" }}</dt>
           <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
         </div>
         <div>

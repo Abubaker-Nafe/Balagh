@@ -21,7 +21,7 @@ WEBHOOK_SECRET = "phase-one-test-webhook"
 
 
 @pytest.fixture
-def sessions():
+def database_engine():
     database_url = os.environ.get("TEST_DATABASE_URL")
     if not database_url:
         pytest.fail("Set TEST_DATABASE_URL to a local or CI PostgreSQL test database.")
@@ -34,11 +34,7 @@ def sessions():
         admin_engine.url.update_query_dict({"options": f"-csearch_path={schema}"})
     )
     try:
-        with engine.connect() as connection:
-            config = Config("alembic.ini")
-            config.attributes["connection"] = connection
-            command.upgrade(config, "head")
-        yield sessionmaker(engine)
+        yield engine
     finally:
         engine.dispose()
         with admin_engine.begin() as connection:
@@ -47,14 +43,27 @@ def sessions():
 
 
 @pytest.fixture
-def client(sessions):
-    settings = Settings(
+def sessions(database_engine):
+    with database_engine.connect() as connection:
+        config = Config("alembic.ini")
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+    return sessionmaker(database_engine)
+
+
+@pytest.fixture
+def settings(sessions):
+    return Settings(
         database_url=sessions.kw["bind"].url.render_as_string(hide_password=False),
         staff_session_secret="phase-one-test-session-secret-at-least-32",
         staff_secure_cookie=False,
         telegram_webhook_secret=WEBHOOK_SECRET,
         telegram_test_chat_ids=str(CHAT_ID),
     )
+
+
+@pytest.fixture
+def client(settings):
     with TestClient(create_app(settings), raise_server_exceptions=False) as test_client:
         yield test_client
 
@@ -113,6 +122,7 @@ class DemoChat:
 
     def enter_category(self, category="water"):
         assert self.post(self.message(text="/start")).status_code == 200
+        assert self.post(self.callback("menu:new")).status_code == 200
         assert self.post(self.callback(self.button(category))).status_code == 200
 
     def enter_description(self, category="water"):

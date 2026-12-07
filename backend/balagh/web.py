@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from logging import getLogger
 from secrets import compare_digest
 from time import perf_counter
@@ -17,8 +18,10 @@ from balagh.config import Settings
 from balagh.db import open_database
 from balagh.intake import Update, process_update
 from balagh.models import DEMO_MUNICIPALITY, Municipality
-from balagh.staff import DatabaseSession
+from balagh.staff import STAFF_SESSION_LIFETIME, DatabaseSession
 from balagh.staff import router as staff_router
+from balagh.staff_accounts import router as staff_accounts_router
+from balagh.staff_notifications import router as staff_notifications_router
 from balagh.staff_triage import router as staff_triage_router
 from balagh.staff_workflow import router as staff_workflow_router
 from balagh_ui import STATIC_DIR
@@ -35,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     webhook_secret = settings.telegram_webhook_secret.get_secret_value().encode()
     permitted_chats = settings.test_chat_ids()
+    draft_idle_timeout = timedelta(minutes=settings.draft_idle_minutes)
     engine = open_database(settings.database_url, settings.database_schema)
 
     @asynccontextmanager
@@ -64,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         session_cookie="balagh_staff",
         https_only=settings.staff_secure_cookie,
         same_site="lax",
-        max_age=8 * 60 * 60,
+        max_age=int(STAFF_SESSION_LIFETIME.total_seconds()),
     )
     app.mount(
         "/static",
@@ -72,6 +76,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         name="static",
     )
     app.include_router(staff_router)
+    app.include_router(staff_accounts_router)
+    app.include_router(staff_notifications_router)
     app.include_router(staff_workflow_router)
     app.include_router(staff_triage_router)
 
@@ -103,7 +109,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/")
     def index(request: Request) -> RedirectResponse:
-        target = "staff_queue" if "staff_id" in request.session else "staff_login"
+        target = "staff_queue" if "staff_token" in request.session else "staff_login"
         return RedirectResponse(request.url_for(target).path, status_code=303)
 
     @app.get("/health")
@@ -126,11 +132,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         secret: Annotated[str, Header(alias="X-Telegram-Bot-Api-Secret-Token")] = "",
     ) -> dict:
         if not webhook_secret or not compare_digest(secret.encode(), webhook_secret):
+            logger.warning("Telegram update rejected because webhook credentials were invalid.")
             raise HTTPException(status_code=403, detail="Invalid webhook credentials.")
         chat_id = update.private_chat_id()
         if chat_id is None or chat_id not in permitted_chats:
+            logger.warning("Telegram update ignored because the chat context was unauthorized.")
             return {"ok": True}
         with session.begin():
-            return process_update(session, update, chat_id)
+            return process_update(session, update, chat_id, draft_idle_timeout)
 
     return app

@@ -10,10 +10,11 @@ from balagh.models import (
     StaffUser,
     TriageAnalysis,
 )
-from balagh.triage.store import latest_triage_job, unresolved_at
+from balagh.permissions import report_scope, staff_can
+from balagh.triage.store import latest_triage_job, suggestion_is_current, unresolved_at
 
 
-def triage_context(session: Session, report: Report) -> dict:
+def triage_context(session: Session, report: Report, staff: StaffUser) -> dict:
     job = latest_triage_job(session, report.id)
     analysis = (
         session.get(TriageAnalysis, job.id) if job and job.state == "sent" else None
@@ -34,7 +35,7 @@ def triage_context(session: Session, report: Report) -> dict:
                 DuplicateDecision.first_report_id == report.id,
                 DuplicateDecision.second_report_id == report.id,
             ),
-            Report.municipality_id == report.municipality_id,
+            report_scope(staff),
         )
         .order_by(DuplicateDecision.created_at.desc())
     ).all()
@@ -56,17 +57,20 @@ def triage_context(session: Session, report: Report) -> dict:
         .join(Report, Report.id == DuplicateCandidate.matched_report_id)
         .where(
             DuplicateCandidate.analysis_id == analysis.job_id,
-            Report.municipality_id == report.municipality_id,
+            report_scope(staff),
             Report.id.not_in(decided_ids),
             unresolved_at(report.created_at),
         )
         .order_by(DuplicateCandidate.score.desc(), Report.id.desc())
     ).all()
     context.update(
-        policy=policy,
+        policy=analysis.policy_snapshot or policy,
         decision=decision,
         candidates=candidates,
-        current=analysis.report_version == report.version
-        and (policy is None or policy.active),
+        current=decision is None and suggestion_is_current(session, report, analysis, policy),
+        can_apply=(
+            (analysis.department_id is not None or analysis.policy_rule_id is not None)
+            and (staff_can(staff, "route") or analysis.department_id in (None, report.department_id))
+        ),
     )
     return context
