@@ -1,14 +1,17 @@
 from alembic import context
 from sqlalchemy import Connection, make_url
 
+import balagh.knowledge_models  # noqa: F401
 from balagh.config import Settings
 from balagh.db import open_database
+from balagh.knowledge_database import KNOWLEDGE_SEARCH_PATH
 from balagh.models import Base
 
 
 def migrate(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=Base.metadata)
     with context.begin_transaction():
+        connection.execute(KNOWLEDGE_SEARCH_PATH)
         context.run_migrations()
 
 

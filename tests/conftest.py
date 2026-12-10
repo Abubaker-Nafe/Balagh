@@ -7,7 +7,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import make_url, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.schema import CreateSchema, DropSchema
 
@@ -25,7 +25,12 @@ def database_engine():
     database_url = os.environ.get("TEST_DATABASE_URL")
     if not database_url:
         pytest.fail("Set TEST_DATABASE_URL to a local or CI PostgreSQL test database.")
-    admin_engine = open_database(database_url)
+    url = make_url(database_url)
+    if url.host not in ("127.0.0.1", "localhost", "::1") or (
+        url.query.keys() & {"host", "hostaddr", "service"}
+    ):
+        pytest.fail("TEST_DATABASE_URL must use a loopback PostgreSQL test database.")
+    admin_engine = open_database(url)
     schema = f"balagh_test_{uuid4().hex}"
     with admin_engine.begin() as connection:
         connection.execute(CreateSchema(schema))
@@ -57,6 +62,9 @@ def settings(sessions):
         database_url=sessions.kw["bind"].url.render_as_string(hide_password=False),
         staff_session_secret="phase-one-test-session-secret-at-least-32",
         staff_secure_cookie=False,
+        app_base_url="",
+        knowledge_base_enabled=False,
+        pilot_workflow_enabled=False,
         telegram_webhook_secret=WEBHOOK_SECRET,
         telegram_test_chat_ids=str(CHAT_ID),
     )
@@ -112,7 +120,7 @@ class DemoChat:
                 .limit(1)
             )
             assert job is not None
-            rows = job.payload["reply_markup"]["inline_keyboard"]
+            rows = job.payload.get("reply_markup", {}).get("inline_keyboard", [])
         return next(
             button["callback_data"]
             for row in rows
@@ -132,6 +140,7 @@ class DemoChat:
 
     def confirmation(self, category="water"):
         self.enter_description(category)
+        self.finish_photo_step_if_present()
         assert (
             self.post(
                 self.message(location={"latitude": 31.5311, "longitude": 35.0950})
@@ -139,6 +148,13 @@ class DemoChat:
             == 200
         )
         return self.button("confirm")
+
+    def finish_photo_step_if_present(self):
+        try:
+            finish = self.button("finish_photos")
+        except StopIteration:
+            return
+        assert self.post(self.callback(finish)).status_code == 200
 
     def submit(self, category="water"):
         assert self.post(self.callback(self.confirmation(category))).status_code == 200

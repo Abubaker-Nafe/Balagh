@@ -1,0 +1,10 @@
+{% extends "citizen_base.html" %}
+{% block title %}{{ source.title }} · بلاغ{% endblock %}
+{% block content %}
+<header class="page-heading"><h1 dir="auto">{{ source.title }}</h1></header>
+<section class="panel detail-panel">
+  <h2 dir="auto">{{ source.section }}</h2>
+  <p>الإصدار {{ source.version }}</p>
+  <p class="description" dir="auto">{{ source.content }}</p>
+</section>
+{% endblock %}

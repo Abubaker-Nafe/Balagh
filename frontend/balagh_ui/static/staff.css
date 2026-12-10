@@ -178,6 +178,12 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.account-details small {
+  display: block;
+  color: #c6dacd;
+  font-size: .75rem;
+}
+.start-review-form { margin-block: .9rem 1rem; }
 .staff-account form { white-space: nowrap; }
 .sign-out {
   min-height: 2.45rem;
@@ -384,6 +390,9 @@ button { cursor: pointer; }
   color: var(--muted);
 }
 .history-filters { margin-bottom: 1rem; padding: 1rem 1.1rem; }
+.workload-table { overflow-x: auto; }
+.workload-table table { width: 100%; border-collapse: collapse; text-align: start; }
+.workload-table th, .workload-table td { padding: .7rem .8rem; text-align: start; border-bottom: 1px solid var(--border); }
 .history-filter-fields {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.5fr);
@@ -553,7 +562,7 @@ button { cursor: pointer; }
 
 .form-field { margin-bottom: .95rem; }
 .form-field label { display: block; margin-bottom: .32rem; font-size: .92rem; font-weight: 650; }
-.form-field input, .form-field select {
+.form-field input, .form-field select, .form-field textarea {
   width: 100%;
   min-height: 2.75rem;
   padding: .55rem .68rem;
@@ -561,6 +570,10 @@ button { cursor: pointer; }
   border-radius: .48rem;
   color: var(--ink);
   background: var(--paper);
+}
+.form-field textarea {
+  font: inherit;
+  resize: vertical;
 }
 .primary-button, .secondary-button, .quiet-button {
   display: inline-flex;

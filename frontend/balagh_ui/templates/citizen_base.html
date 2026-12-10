@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}بلاغ{% endblock %}</title>
+  <link rel="stylesheet" href="/static/staff.css?v=7">
+</head>
+<body>
+  <main class="workspace-main">
+    {% if viewer %}
+    <nav class="category-filter" aria-label="روابط حساب المواطن">
+      <a href="/citizen/reports">بلاغاتي</a>
+      <form action="/citizen/logout" method="post">
+        <input name="csrf_token" type="hidden" value="{{ viewer.csrf_token }}">
+        <button class="quiet-button" type="submit">تسجيل الخروج</button>
+      </form>
+    </nav>
+    {% endif %}
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

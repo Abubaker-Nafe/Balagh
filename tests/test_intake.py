@@ -12,6 +12,7 @@ from balagh.models import (
     Department,
     Draft,
     Report,
+    ReportCategory,
     ReportEvent,
     TelegramChat,
     TelegramJob,
@@ -59,10 +60,10 @@ def test_missing_department_keeps_the_report_available_for_manual_routing(
     chat, sessions
 ):
     with sessions.begin() as session:
-        department = session.scalars(
-            select(Department).where(Department.code == "water")
+        category = session.scalars(
+            select(ReportCategory).where(ReportCategory.code == "water")
         ).one()
-        department.code = "maintenance"
+        category.department_id = None
 
     chat.submit()
     with sessions() as session:

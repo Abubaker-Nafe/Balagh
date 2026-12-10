@@ -57,7 +57,7 @@ Migration `0009` stores staff sessions server-side. Reviewers sign in again afte
 
 ## Automated checks
 
-Run the foundation, multimedia, triage, duplicate, and full regression suites with the local PostgreSQL container running. Each database test migrates an isolated schema and cleans it up.
+Run the regression suite on disposable PostgreSQL 17 with the pgvector extension available. The unified API and worker can continue to use Supabase while the fixture suite runs with isolated database and provider settings.
 
 ```powershell
 if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) {
@@ -69,35 +69,97 @@ $balaghPython = '.venv\Scripts\python.exe'
 import os
 import subprocess
 import sys
+import time
+from uuid import uuid4
 
-from dotenv import dotenv_values
-from sqlalchemy import make_url
-
-from balagh.config import Settings
-
-port = int(os.getenv("BALAGH_DB_PORT") or dotenv_values(".env").get("BALAGH_DB_PORT") or 55432)
-url = make_url(Settings().database_url).set(host="127.0.0.1", port=port)
-environment = dict(os.environ, TEST_DATABASE_URL=url.render_as_string(hide_password=False))
-targets = ["tests/test_health.py", "tests/test_intake.py", "tests/test_staff.py", "tests/test_worker.py"]
-subprocess.run([sys.executable, "-m", "pytest", "-q", *targets], env=environment, check=True)
-subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/test_multimedia.py"], env=environment, check=True)
-subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/test_triage.py", "tests/test_duplicates.py"], env=environment, check=True)
-subprocess.run([sys.executable, "-m", "pytest", "-q", "tests/test_eval.py", "tests/test_duplicates.py"], env=environment, check=True)
-subprocess.run([sys.executable, "-m", "pytest", "-q"], env=environment, check=True)
+name = f"balagh-test-{uuid4().hex[:8]}"
+password = uuid4().hex
+subprocess.run([
+    "docker", "run", "--rm", "-d", "--name", name, "--memory", "256m",
+    "--publish", "127.0.0.1::5432", "--env", "POSTGRES_USER=balagh",
+    "--env", f"POSTGRES_PASSWORD={password}", "--env", "POSTGRES_DB=balagh_test",
+    "pgvector/pgvector:pg17",
+], check=True, stdout=subprocess.DEVNULL)
+try:
+    for _ in range(40):
+        ready = subprocess.run([
+            "docker", "exec", name, "pg_isready", "-h", "127.0.0.1",
+            "-U", "balagh", "-d", "balagh_test",
+        ], stdout=subprocess.DEVNULL)
+        if ready.returncode == 0:
+            break
+        time.sleep(0.3)
+    else:
+        raise SystemExit("Disposable PostgreSQL did not become ready.")
+    port = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True)
+    port = port.strip().rsplit(":", 1)[1]
+    database_url = f"postgresql+psycopg://balagh:{password}@127.0.0.1:{port}/balagh_test"
+    environment = dict(
+        os.environ, DATABASE_URL=database_url, TEST_DATABASE_URL=database_url,
+        TELEGRAM_BOT_TOKEN="", GROQ_API_KEY="", DUPLICATE_EMBEDDINGS_ENABLED="false",
+        PILOT_WORKFLOW_ENABLED="false", KNOWLEDGE_BASE_ENABLED="false", APP_BASE_URL="",
+    )
+    environment.pop("DATABASE_SCHEMA", None)
+    subprocess.run([
+        sys.executable, "-B", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
+    ], env=environment, check=True)
+finally:
+    subprocess.run(["docker", "stop", name], check=True, stdout=subprocess.DEVNULL)
 '@ | & $balaghPython -X utf8 -
 ```
 
 The checks use fixture Telegram delivery and provider responses. They cover intake, evidence access, policy conditions, stale decisions, duplicate review, and worker recovery.
 
-## Local batch walkthrough
+## Unified local instance
 
-Use this fixture-only walkthrough for both batches. Run it from the repository root in PowerShell with Docker and the test dependencies from [Automated checks](#automated-checks). The preview uses a fresh loopback database and your configured `DEMO_REVIEWER_USERNAME` and `DEMO_REVIEWER_PASSWORD` from `.env`. Set `--port` to an available loopback port.
+Open [the staff dashboard](http://127.0.0.1:8000/staff) and use the configured `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD`. Chrome and the dedicated Telegram bot use the same API, worker image, and private `balagh` schema in Supabase. Cloudflare forwards the bot webhook to the local API. Leave the PC, Docker, and tunnel running for Telegram testing.
+
+Use this instance for routine manual testing. The workstation's `.env` selects both Compose files and the tunnel profile by default. It enables `PILOT_WORKFLOW_ENABLED`, `BALAGH_BUILD_EMBEDDINGS`, and `DUPLICATE_EMBEDDINGS_ENABLED`. Newly started drafts use the pilot workflow. Existing reports retain their original workflows. Roads, Water, Waste, and Street lighting are active in the unified database.
+
+`APP_BASE_URL` contains the HTTPS origin already registered to the dedicated bot. `FORWARDED_ALLOW_IPS` contains the exact Docker IP of the active tunnel, so the API can recognize HTTPS safely. If the tunnel is replaced, verify its origin and IP and obtain approval for any webhook change before updating the configuration. Citizen sign-in links open through HTTPS from Telegram.
+
+For a local code-only rebuild against the current schema, use both Compose files. Keep the working tunnel container so its registered HTTPS address stays valid.
+
+```powershell
+docker compose -f compose.yaml -f compose.supabase.yaml config -q
+docker compose -f compose.yaml -f compose.supabase.yaml build api
+docker compose -f compose.yaml -f compose.supabase.yaml up -d --no-deps --no-build --wait api worker
+docker compose -f compose.yaml -f compose.supabase.yaml exec -T api alembic current
+docker compose -f compose.yaml -f compose.supabase.yaml exec -T api python -m balagh webhook-status
+```
+
+For a schema change, back up and rehearse the migration on disposable PostgreSQL before applying the approved migration to Supabase. The Supabase Compose override keeps the migration job under an explicit profile so routine starts involve only the API, worker, and tunnel. The verified cutover backups and their SHA-256 files are in the ignored `.balagh-backups/` directory. Its retired-volume manifest records all preserved local PostgreSQL volumes. Resuming an old backup or changing the webhook requires its own approval.
+
+The Knowledge Base and public Q&A require revisions `0022` and `0023`, the cached multilingual embedding model, and `KNOWLEDGE_BASE_ENABLED=true` on both services. Keep this setting false against revision `0021`. With the feature enabled on an approved migrated database, an Admin uploads a PDF, UTF-8 text or Markdown document in **Knowledge Base**, waits for **Ready**, reviews the extracted text, and activates the version. Public release requires confirmation. Staff open **Search policies** and citizens choose **اسأل البلدية** in Telegram. Use synthetic source documents on a disposable database and approved municipal documents for public service.
+
+### Unified end-to-end walkthrough
+
+Sign in at `http://127.0.0.1:8000/staff/login` with `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD`. The account label should read **Administrator**. The configured demo Reviewer has the older review permissions and sees neither **Staff accounts** nor **Notifications**. Use [Staff accounts](http://127.0.0.1:8000/staff/accounts) to create a Head or Employee with a department. A Head sees that department's queue and can review its new reports. An Employee sees only reports assigned to them.
+
+The old preview had its own database and seeded reports, staff, triage cases, and a failed test notification. For the pilot walkthrough, start a fresh Telegram draft and use its receipt reference. Older reports, such as `BLG-000011`, keep the legacy status form. The unified app also has [History](http://127.0.0.1:8000/staff/history), [Categories](http://127.0.0.1:8000/staff/categories), [Departments](http://127.0.0.1:8000/staff/departments), and [Citizen access](http://127.0.0.1:8000/staff/citizens).
+
+To create a category as Administrator, go to [Add category](http://127.0.0.1:8000/staff/categories#add-category). Set a unique code, staff and Arabic labels, department mapping and targets. Leave **Available in Telegram intake** checked to publish the category. Start a fresh Telegram draft to see it. The completed live request-and-reply example is [BLG-000016](http://127.0.0.1:8000/staff/reports/16). Its **Roads QA** category remains available for synthetic retests. See the [SRS verification matrix](docs/UNIFIED_SRS_VERIFICATION.md) for the walkthrough evidence and remaining checks.
+
+1. In the private bot chat, send `/start`. If a draft is open, cancel it and confirm cancellation to test the pilot with a new draft. Choose **إرسال بلاغ جديد** and select Roads, Water, Waste, or Street lighting. Use a synthetic description such as `Pilot test: pothole next to Cedar School` and a pin or a written street plus landmark. Use **تخطي** to skip images or **تم** after adding up to three JPEG, PNG, or WebP images. Use Telegram's **Send as file** for PNG and WebP so Telegram preserves the format. Confirm once and save the `BLG-…` reference from the Telegram receipt.
+2. In Chrome, open the same reference from its category card as Admin or as the matching Head. Expect **Submitted**, a provisional department, and a deadline based on the category's review target. Click **Start review**. Under **Report action**, choose **Request information**, enter a synthetic question, and submit. Expect **Waiting for information**, a Telegram delivery status on the report, and an audit event. Admin can also open **View deliveries** beside the receipt or visit [Notifications](http://127.0.0.1:8000/staff/notifications). Successful report messages appear in **All deliveries**. Use **Failures and retries** to find actual delivery failures. **Retry notification** appears on a failed delivery.
+3. In the same private Telegram chat, use the `/reply BLG-… request-number answer` command shown in the bot's message. A stale request number leaves the report waiting. A valid reply produces an acknowledgement, shows the answer in the staff audit, returns the report to **Submitted**, and pushes the review deadline out by the wait.
+4. Start review again and accept the report for its department. Assignment remains separate. Assign it to an active Employee in that department with a reason. The resolution deadline stays the same. Sign in as that Employee and use **Start work**. The report moves to **In progress** and unrelated department reports return HTTP 404.
+5. For media and triage, try a second synthetic report with a short Arabic voice note and staged photo. Confirm or edit the transcript before submission. Expect separately displayed photo observations and pending recommendations where evidence supports them. Test **Apply** or **Dismiss** and read the decision in **Audit**.
+6. In **Categories**, use a test category to require before and after photos. On the assigned **In progress** report, submit **Mark resolved** with a short resolution note. A missing required photo prevents the transition. Submit both synthetic photos, then expect **Resolved**, an entry in the verification queue, signed photo links for scoped staff, and a Telegram status notice. Staff can also add an internal note from the report.
+7. From the bot menu, choose **Open Website** and open the link promptly. Its default lifetime is three minutes. Expect the signed-in citizen's reports and public history, with no internal notes. Reopen the original link in an incognito window and expect a fresh link request. Submit feedback for the resolved report. Use the report page's reopening form or Telegram's `/reopen BLG-… reason`. As Head or Admin, accept the request to return the report to **In progress** or decline it with a reason. Resolve again if needed and use **Verify and close**. An assigned Employee cannot verify. Expect **Closed** after Head or Admin verification.
+8. To test duplicates, submit two fresh synthetic reports with the same category, description, and pin. In Chrome, open the second report after triage finishes. Choose **Start review**, then **Link and close duplicate** under **Possible duplicates**. Expect the secondary report in **History**, an audit entry, a citizen notification, and the earlier report in its prior state. A report submitted after a verified repair should remain a separate incident.
+9. On a synthetic report with a finished analysis, sign in as Admin or the matching Head and click **Request re-analysis** in **Triage suggestions**. Expect a new version with **Analysis processing** and **Earlier analyses**. The status and official values remain the same until a staff decision. Inspect **Audit** for the staff request and any earlier Apply or Dismiss decision. While a run is active, another request is rejected. An Employee has no re-analysis action.
+10. Open [Workload](http://127.0.0.1:8000/staff/workload) as Admin or Head. Filter by UTC submission dates, category and status. Check counts, recorded review and resolution times, and target rates. Choose **This week** or **This month** to update the range, then **Download reports CSV** or **Download management PDF**. Confirm the files match the filters. Use **Download report PDF** on a matching report. Admin gets municipal totals, Head gets their department, and Employee export requests receive HTTP 403.
+
+## Historical preview fixtures
+
+The former preview is retired. Use the unified instance for normal browser and Telegram checks. The following commands record how the exact F03 and F17 fixtures were reproduced on disposable PostgreSQL. The automated tests in `tests/test_triage.py` and `tests/test_eval.py` preserve those exact cases without running another staff server.
 
 ```powershell
 $balaghRun = [guid]::NewGuid().ToString('N').Substring(0, 8)
 $balaghBox = "balagh-review-$balaghRun"
 $balaghDb = "balagh_review_$balaghRun"
-docker run --rm -d --name $balaghBox --memory 256m --publish '127.0.0.1::5432' --env 'POSTGRES_USER=balagh' --env 'POSTGRES_PASSWORD=local-preview-only' --env "POSTGRES_DB=$balaghDb" postgres:17
+docker run --rm -d --name $balaghBox --memory 256m --publish '127.0.0.1::5432' --env 'POSTGRES_USER=balagh' --env 'POSTGRES_PASSWORD=local-preview-only' --env "POSTGRES_DB=$balaghDb" pgvector/pgvector:pg17
 if ($LASTEXITCODE -ne 0) { throw 'Could not start the local preview database.' }
 for ($balaghWait = 0; $balaghWait -lt 40; $balaghWait++) {
     docker exec $balaghBox pg_isready -U balagh -d $balaghDb | Out-Null
@@ -126,9 +188,20 @@ Expect the tests to pass and the preview to print four report URLs and a notific
 
 In the Admin preview, **Staff accounts** allows creating or deactivating a synthetic Employee or Head. **Manage departments** allows adding the code `parks` with name **Parks** and renaming it to **Green spaces**. **Notifications** starts with one synthetic failure. Click **Retry notification** and expect **Pending** with the prior failed attempt still visible. The worker tests exercise the subsequent delivery using a fixture sender. **Citizen access** displays the fixture account and lets an Admin block or unblock it.
 
+## Local pilot walkthrough
+
+Use the [unified end-to-end walkthrough](#unified-end-to-end-walkthrough) for normal manual testing. The historical pilot preview used `python -B tests/manual_preview.py --pilot --role admin --port 28109` with the [disposable database](#historical-preview-fixtures) and the two configured `DEMO_REVIEWER_*` values from `.env`.
+
+- **Categories** shows four seeded entries. Roads and Water begin active. Try enabling Waste and saving a 24-hour review target. A zero-hour value or a department from another municipality fails validation.
+- The first report starts **Submitted**. Start review, accept it for Roads, then assign an active Roads Employee with a reason. Acceptance leaves the employee unassigned. Assignment preserves the due time by default. Starting work without an assignee returns HTTP 409.
+- The preview prints a usable written-location report and a waiting report. Open the waiting report from **Waiting for information**. An owned reply with a valid request number and a street plus landmark moves it into the active queue. Scope and expiry are verified by the fixture tests.
+- Run a fresh preview with `--role employee` in place of `--role admin` to verify the centered Roads card, the seeded accepted assignment, **Start work**, and denial when opening an unrelated Water report.
+
+On an app instance using local pilot data, `PILOT_WORKFLOW_ENABLED=true` switches new drafts to the pilot intake and lifecycle. `INFORMATION_WAIT_HOURS` sets the non-response timer for newly opened requests and defaults to 168. Apply migrations only to the intended database.
+
 ## Live Telegram walkthrough
 
-Each value in `TELEGRAM_TEST_CHAT_IDS` is the numeric ID of an allowed private Telegram conversation. During chat discovery, `/start` can be queued while the worker and webhook are being set up. After activation, `/start` opens the menu. **إرسال بلاغ جديد** opens the category buttons. **بلاغاتي** lists the citizen's own references and public statuses. The website and municipal questions paths report that those services are pending.
+Each value in `TELEGRAM_TEST_CHAT_IDS` is the numeric ID of an allowed private Telegram conversation. During chat discovery, `/start` can be queued while the worker and webhook are being set up. After activation, `/start` opens the menu. **إرسال بلاغ جديد** opens the category buttons. **بلاغاتي** lists the citizen's own references and public statuses. **فتح الموقع** sends a citizen sign-in link when `APP_BASE_URL` matches the active registered HTTPS origin. Municipal Q&A is pending P14. Use the steps below for historical demo intake and the [unified walkthrough](#unified-end-to-end-walkthrough) for current pilot intake.
 
 1. Add the dedicated bot's token and the webhook secret to `.env`. Send the bot `/start` in a private chat. On a fresh bot, run `docker compose run --rm --no-deps api python -m balagh test-chats` to see the IDs of private chats with a pending `/start`. Set `TELEGRAM_TEST_CHAT_IDS` to the agreed testers. An already registered bot can reuse its known chat IDs.
 2. Set `STAFF_SECURE_COOKIE=true` in `.env`, then run the commands below. Copy the HTTPS hostname printed by the tunnel and use it in the webhook registration command.

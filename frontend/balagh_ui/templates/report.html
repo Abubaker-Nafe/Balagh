@@ -2,16 +2,19 @@
 {% block title %}{{ report.reference }} · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading report-heading">
-  {% if report.status == "closed" %}
+  {% if report.status in ("closed", "rejected") %}
   <a class="back-link" href="/staff/history"><span aria-hidden="true">←</span> History</a>
   {% else %}
   <a class="back-link" href="/staff"><span aria-hidden="true">←</span> Report queue</a>
   {% endif %}
   <div class="detail-title">
     <h1>{{ report.reference }}</h1>
-    <span class="category-chip category-{{ report.category }}">{{ report.category|capitalize }}</span>
+    <span class="category-chip category-{{ report.category }}">{{ category_name }}</span>
     {{ report_status_tag(report.status) }}
   </div>
+  {% if staff_can(reviewer, "view_workload") %}
+  <a href="/staff/reports/{{ report.id }}/summary.pdf">Download report PDF</a>
+  {% endif %}
 </header>
 
 <dl class="report-overview panel" aria-label="Current report status">
@@ -38,6 +41,7 @@
   <div>
     <dt>Telegram receipt</dt>
     <dd><span class="status-chip status-{{ receipt or 'unavailable' }}">{{ receipt|capitalize if receipt else "Unavailable" }}</span></dd>
+    {% if staff_can(reviewer, 'administer') %}<dd><a href="/staff/notifications?report_id={{ report.id }}">View deliveries</a></dd>{% endif %}
   </div>
 </dl>
 
@@ -57,10 +61,17 @@
       <p class="field-caption">Confirmed description</p>
       <p class="description" dir="auto">{{ report.description }}</p>
       <dl class="report-meta">
+        {% if report.latitude is not none %}
         <div>
           <dt>Issue pin</dt>
           <dd class="coordinates" dir="ltr">{{ "%.6f"|format(report.latitude) }}, {{ "%.6f"|format(report.longitude) }}</dd>
         </div>
+        {% elif report.written_location %}
+        <div>
+          <dt>{{ "Location needs clarification" if report.location_kind == "unclear" else "Written location" }}</dt>
+          <dd dir="auto">{{ report.written_location }}</dd>
+        </div>
+        {% endif %}
         {% if report.repaired_at %}
         <div>
           <dt>Repair completed</dt>
@@ -68,18 +79,20 @@
         </div>
         {% endif %}
       </dl>
-      {% if photo %}
-      <section class="photo-evidence" aria-labelledby="photo-title">
+      {% for photo in photos %}
+      <section class="photo-evidence" aria-labelledby="photo-title-{{ photo.position }}">
         <div class="section-heading">
-          <h3 id="photo-title">Attached photo</h3>
+          <h3 id="photo-title-{{ photo.position }}">Attached photo{% if photos|length > 1 %} {{ photo.position }}{% endif %}</h3>
+          {% if photo.status %}
           <span class="status-chip status-{{ photo.status }}">
             {{ {"pending": "Analysis queued", "sending": "Processing", "sent": "Analyzed", "failed": "Analysis unavailable"}[photo.status] }}
           </span>
+          {% endif %}
         </div>
         <div class="photo-layout">
           {% if photo.stored %}
-          {% set photo_url = request.url_for('report_photo', report_id=report.id).path %}
-          <a href="{{ photo_url }}" class="photo-link" aria-label="View the original photo for {{ report.reference }}">
+          {% set photo_url = photo_paths[photo.position] %}
+          <a href="{{ photo_url }}" class="photo-link" aria-label="View the photo for {{ report.reference }}">
             <img src="{{ photo_url }}" alt="Submitted photo for {{ report.reference }}" loading="lazy">
           </a>
           {% elif photo.status == "failed" %}
@@ -93,23 +106,145 @@
           {% endif %}
         </div>
       </section>
-      {% endif %}
+      {% endfor %}
     </section>
 
     {% include "triage.html" %}
+    {% if resolutions %}
+    <section class="panel detail-panel" id="resolutions">
+      <h2>Resolution submissions</h2>
+      {% for event, evidence in resolutions.items() %}
+      <div class="photo-evidence">
+        <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+        <p dir="auto">{{ event.reason }}</p>
+        <div class="category-grid">
+          {% for kind, url in evidence %}
+          <figure>
+            <a href="{{ url }}" class="photo-link"><img src="{{ url }}" alt="{{ kind|capitalize }} work" loading="lazy"></a>
+            <figcaption>{{ kind|capitalize }} work</figcaption>
+          </figure>
+          {% endfor %}
+        </div>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+    {% if show_notes %}
+    <section class="panel detail-panel" id="internal-notes">
+      <h2>Internal notes</h2>
+      <ol class="history">
+        {% for event, actor in internal_notes|reverse %}
+        <li><strong>{{ actor }}</strong><p dir="auto">{{ event.reason }}</p>
+          <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+        </li>
+        {% endfor %}
+      </ol>
+      <form action="/staff/reports/{{ report.id }}/notes" method="post">
+        <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+        <div class="form-field">
+          <label for="internal-note">Staff note</label>
+          <textarea id="internal-note" name="note" maxlength="1000" rows="3" dir="auto" required></textarea>
+        </div>
+        <button class="secondary-button" type="submit">Add note</button>
+      </form>
+    </section>
+    {% endif %}
   </div>
 
   <div class="report-sidebar">
     <section id="status" class="panel detail-panel" aria-labelledby="status-title">
       <h2 id="status-title">Report status</h2>
-      {% if report.status != "closed" or staff_can(reviewer, "close") %}
+      {% if report.pilot_workflow %}
+      {% if report.operational_due_at %}
+      <p><strong>{{ 'Review due' if report.status in ('submitted', 'under_review') else 'Resolution due' }}</strong>
+        <time datetime="{{ report.operational_due_at.isoformat() }}">{{ report.operational_due_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+        {% if reviewer.role in ("head", "admin") and now > report.operational_due_at %}<span class="status-chip report-status-closed">Overdue</span>{% endif %}
+      </p>
+      {% endif %}
+      {% if report.details_missing %}<p>Additional incident details were unavailable.</p>{% endif %}
+      {% if information_request %}
+      <p><strong>Awaiting a reply</strong> · Request {{ information_request.id }}</p>
+      <p dir="auto">{{ information_request.reason }}</p>
+      {% if information_delivery %}<p>Telegram delivery: <span class="status-chip status-{{ information_delivery }}">{{ information_delivery|capitalize }}</span></p>{% endif %}
+      <p>Reply due <time datetime="{{ report.information_due_at.isoformat() }}">{{ report.information_due_at.strftime("%d %b %Y, %H:%M %Z") }}</time></p>
+      {% endif %}
+      {% if report.closure_type %}
+      <p>Closure reason · {{ report.closure_type|replace('_', ' ')|capitalize }}</p>
+      {% endif %}
+      {% if reopen_request %}
+      <p><strong>Citizen requested reopening</strong></p>
+      <p dir="auto">{{ reopen_request.reason }}</p>
+      {% endif %}
+      {% if 'review' in workflow_options %}
+      <form class="start-review-form" action="/staff/reports/{{ report.id }}/workflow" method="post">
+        {{ review_fields(report.version, request.session.csrf_token) }}
+        <input type="hidden" name="status_version" value="{{ report.status_version }}">
+        <button class="secondary-button" type="submit" name="action" value="review">Start review</button>
+      </form>
+      {% endif %}
+      {% set actions = workflow_options | reject('equalto', 'review') | list %}
+      {% if actions %}
+      <div data-report-workflow>
+        {% if actions|length > 1 %}
+        <div class="form-field" data-workflow-picker hidden>
+          <label for="workflow-action">Report action</label>
+          <select id="workflow-action" aria-controls="workflow-forms">
+            <option value="">Choose an action</option>
+            {% for action in actions %}
+            <option value="{{ action }}">{{ workflow_options[action].label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% endif %}
+        <div id="workflow-forms">
+          {% for action in actions %}
+          {% set rule = workflow_options[action] %}
+          <form class="form-field" data-workflow-action="{{ action }}" action="/staff/reports/{{ report.id }}/workflow" method="post"{% if action == "resolve" %} enctype="multipart/form-data"{% endif %}>
+            {{ review_fields(report.version, request.session.csrf_token) }}
+            <input type="hidden" name="status_version" value="{{ report.status_version }}">
+            <input type="hidden" name="action" value="{{ action }}">
+            {% if rule.department_required %}
+            <div class="form-field">
+              <label for="workflow-department">Responsible department</label>
+              {% set suggested = report.department_id or report.provisional_department_id %}
+              <select id="workflow-department" name="department_id" required>
+                <option value="">Choose a department</option>
+                {% for department in departments if reviewer.role != "head" or department.id == reviewer.department_id %}
+                <option value="{{ department.id }}"{% if department.id == suggested %} selected{% endif %}>{{ department.name }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            {% endif %}
+            {% if rule.reason_label %}
+            <div class="form-field">
+              <label for="workflow-reason-{{ action }}">{{ rule.reason_label }}</label>
+              <textarea id="workflow-reason-{{ action }}" name="reason" rows="3" maxlength="250" dir="auto" required></textarea>
+            </div>
+            {% endif %}
+            {% if action == "resolve" %}
+            {% for kind in ("before", "after") %}
+            <div class="form-field">
+              <label for="resolution-{{ kind }}">{{ kind|capitalize }} photo{% if not resolution_evidence_required %} (optional){% endif %}</label>
+              <input id="resolution-{{ kind }}" name="{{ kind }}_photo" type="file" accept="image/jpeg,image/png,image/webp"{% if resolution_evidence_required %} required{% endif %}>
+            </div>
+            {% endfor %}
+            {% endif %}
+            <button class="secondary-button" type="submit">{{ rule.label }}</button>
+          </form>
+          {% endfor %}
+        </div>
+      </div>
+      {% if actions|length > 1 %}<script type="module" src="/static/report-workflow.js"></script>{% endif %}
+      {% endif %}
+      {% elif report.status != "closed" or staff_can(reviewer, "close") %}
+      {% if reviewer.role in ('head', 'admin') %}<p class="field-caption">This report uses the legacy status workflow. Open a new Telegram report for review and information requests.</p>{% endif %}
       <form action="/staff/reports/{{ report.id }}/status" method="post">
         <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
         <input name="status_version" type="hidden" value="{{ report.status_version }}">
         <div class="form-field">
           <label for="report-status">Status</label>
           <select name="status" id="report-status">
-            {% for code, label in report_status_labels.items() %}
+            {% for code, label in demo_status_labels.items() %}
             {% if code != "closed" or staff_can(reviewer, "close") %}
             <option value="{{ code }}"{% if code == report.status %} selected{% endif %}>{{ label }}</option>
             {% endif %}
@@ -123,7 +258,7 @@
       {% endif %}
     </section>
 
-    {% if staff_can(reviewer, "route") %}
+    {% if staff_can(reviewer, "route") and (not report.pilot_workflow or report.status in ("submitted", "under_review")) %}
     <section id="routing" class="panel detail-panel" aria-labelledby="routing-title">
       <h2 id="routing-title">Manual routing</h2>
       <form action="/staff/reports/{{ report.id }}/route" method="post">
@@ -144,7 +279,7 @@
     </section>
     {% endif %}
 
-    {% if assignees and report.status != "closed" %}
+    {% if assignees and (report.status == "accepted" if report.pilot_workflow else report.status != "closed") %}
     <section class="panel detail-panel" aria-labelledby="assignment-title">
       <h2 id="assignment-title">Work assignment</h2>
       <form action="/staff/reports/{{ report.id }}/assign" method="post">
@@ -162,6 +297,9 @@
           <label for="assignment-reason">Reason</label>
           <input id="assignment-reason" name="reason" maxlength="250" required>
         </div>
+        {% if report.pilot_workflow and report.assignee_id %}
+        <p><label><input type="checkbox" name="reset_target" value="true"> Reset resolution target on reassignment</label></p>
+        {% endif %}
         <button class="secondary-button" type="submit">Save assignment</button>
       </form>
     </section>
@@ -179,9 +317,18 @@
           {% elif event.action == "assigned" %}
           <strong>Employee assignment updated</strong>
           <p>by {{ actor }} · {{ event.reason }}</p>
-          {% elif event.action == "status_changed" %}
+          {% elif event.action == "resolution_target_reset" %}
+          <strong>Resolution target reset</strong>
+          <p>by {{ actor }} · {{ event.reason }}</p>
+          {% elif event.action == "triage_reanalysis_requested" %}
+          <strong>Re-analysis requested</strong>
+          <p>by {{ actor }} · {{ event.reason }}</p>
+          {% elif event.action in ("reopen_requested", "reopen_declined", "internal_note") %}
+          <strong>{{ {"reopen_requested": "Reopening requested", "reopen_declined": "Reopening declined", "internal_note": "Internal note"}[event.action] }}</strong>
+          <p>by {{ actor or "Citizen" }} · {{ event.reason }}</p>
+          {% elif event.previous_status and event.new_status %}
           <strong>{{ report_status_labels[event.previous_status] }} → {{ report_status_labels[event.new_status] }}</strong>
-          <p>by {{ actor }}</p>
+          <p>by {{ actor or ('Citizen' if event.actor_citizen_id else 'Balagh') }}{% if event.reason %} · {{ event.reason }}{% endif %}</p>
           {% elif event.analysis_id %}
           <strong>{{ {"triage_auto_approved": "Earlier system approval", "triage_accepted": "Suggestion applied", "triage_edited": "Suggestion edited", "triage_dismissed": "Suggestion dismissed"}[event.action] }}</strong>
           <p>by {{ actor or "Balagh" }} · Analysis {{ event.analysis_id }}</p>

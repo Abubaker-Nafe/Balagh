@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{{ document.title }} · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <a href="/staff/knowledge">← Knowledge Base</a>
+  <h1 dir="auto">{{ document.title }}</h1>
+  <p>{{ "Active version " ~ active_number if active_number else "Inactive" }}</p>
+</header>
+<section class="panel detail-panel">
+  <form method="post" action="/staff/knowledge/{{ document.id }}/versions" enctype="multipart/form-data">
+    <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+    <div class="form-field">
+      <label>Department
+        <select name="department_id">
+          <option value="0">Municipality-wide</option>
+          {% for department in departments %}<option value="{{ department.id }}"{% if latest.department_id == department.id %} selected{% endif %}>{{ department.name }}</option>{% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="form-field">
+      <label>Access
+        <select name="access_scope">
+          <option value="internal"{% if latest.access_scope == 'internal' %} selected{% endif %}>Internal</option>
+          <option value="public"{% if latest.access_scope == 'public' %} selected{% endif %}>Public after approval</option>
+        </select>
+      </label>
+    </div>
+    <div class="form-field"><label>Replacement file <input type="file" name="file" accept=".pdf,.txt,.md" required></label></div>
+    <button class="secondary-button" type="submit">Upload new version</button>
+  </form>
+</section>
+<div class="category-grid">
+  {% for version, job, department in versions %}
+  <section class="panel detail-panel">
+    <h2>Version {{ version.number }} · {{ version.status|capitalize }}</h2>
+    <p>{{ version.access_scope|capitalize }} · {{ department or "Municipality-wide" }}</p>
+    <p dir="auto">{{ version.file_name }}</p>
+    <p>{{ job.stage|capitalize }} · {{ job.state|capitalize }}{% if job.attempts %} · {{ job.attempts }} attempt(s){% endif %}</p>
+    {% if job.last_error %}<p role="status">{{ job.last_error }}</p>{% endif %}
+    {% if version.status in ("ready", "active", "retired") %}
+    <p><a href="/staff/knowledge/{{ document.id }}/versions/{{ version.number }}">Review extracted text</a></p>
+    {% endif %}
+    {% if version.status in ("ready", "active", "retired", "failed") %}
+    <form method="post" action="/staff/knowledge/{{ document.id }}/actions">
+      <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+      <input type="hidden" name="active_number" value="{{ active_number }}">
+      <input type="hidden" name="version_number" value="{{ version.number }}">
+      {% if version.status in ("ready", "retired") %}
+      <fieldset class="form-field">
+        <legend>Activate for retrieval</legend>
+        {% if version.access_scope == "public" %}
+        <label><input name="confirmed" type="checkbox" value="true"> I reviewed and approved this version for public release.</label>
+        {% endif %}
+        <button class="primary-button" name="action" value="activate">Activate version</button>
+      </fieldset>
+      {% elif version.status == "active" %}
+      <button class="secondary-button" name="action" value="deactivate">Deactivate version</button>
+      {% endif %}
+      <button class="secondary-button" name="action" value="reindex">Re-index as new version</button>
+    </form>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+<section class="panel detail-panel">
+  <form method="post" action="/staff/knowledge/{{ document.id }}/actions">
+    <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+    <input type="hidden" name="active_number" value="{{ active_number }}">
+    <p><label><input name="confirmed" type="checkbox" value="true" required> Permanently remove all versions and their searchable content.</label></p>
+    <button class="secondary-button" name="action" value="delete">Delete document</button>
+  </form>
+</section>
+{% endblock %}

@@ -6,22 +6,31 @@ import pytest
 from PIL import Image
 from sqlalchemy import func, select
 
-from balagh.jobs import queue_triage
+from balagh.jobs import JobError, queue_triage
 from balagh.models import (
     Department,
+    DuplicateCandidate,
     Municipality,
     PolicyRule,
     Report,
+    ReportCategory,
     ReportEvent,
     ReportPhoto,
     StaffUser,
     TelegramJob,
     TriageAnalysis,
 )
-from balagh.triage.evidence import Finding
-from balagh.triage.store import prepare_triage
-from balagh.triage.workflow import TriageResult, TriageWorkflow
-from balagh.worker import claim_next, deliver_next, finish_claim
+from balagh.triage.checkpoints import TriageCheckpoints, read_progress
+from balagh.triage.evidence import Finding, GroqEvidenceProvider
+from balagh.triage.store import latest_triage_job, prepare_triage
+from balagh.triage.workflow import OBSERVATIONS, TriageResult, TriageWorkflow
+from balagh.worker import (
+    LEASE_DURATION,
+    MAX_ATTEMPTS,
+    claim_next,
+    deliver_next,
+    finish_claim,
+)
 from evals.cases import load_corpus
 from test_staff import csrf, seed_staff, sign_in
 from test_worker import FakeTelegram
@@ -46,11 +55,19 @@ class FixtureEvidence:
 
 
 def submit_report(
-    chat, sessions, description=LEAK, *, pin=PIN, photo=False, category="water"
+    chat,
+    sessions,
+    description=LEAK,
+    *,
+    pin=PIN,
+    photo=False,
+    category="water",
+    pilot=False,
 ):
     chat.enter_category(category)
     assert chat.post(chat.message(text=description)).status_code == 200
-    assert chat.post(chat.message(location=pin)).status_code == 200
+    if not pilot:
+        assert chat.post(chat.message(location=pin)).status_code == 200
     if photo:
         assert (
             chat.post(
@@ -60,34 +77,250 @@ def submit_report(
             ).status_code
             == 200
         )
+    chat.finish_photo_step_if_present()
+    if pilot:
+        assert chat.post(chat.message(location=pin)).status_code == 200
     assert chat.post(chat.callback(chat.button("confirm"))).status_code == 200
     with sessions() as session:
         return session.scalar(select(Report.id).order_by(Report.id.desc()).limit(1))
 
 
-def finish_photo(sessions, report_id, text):
+def finish_photo(sessions, report_id, text, *, position=1):
     jpeg = BytesIO()
     Image.new("RGB", (32, 24), "#dedede").save(jpeg, format="JPEG")
     with sessions.begin() as session:
-        attachment = session.get_one(ReportPhoto, report_id)
+        attachment = session.get_one(ReportPhoto, (report_id, position))
         attachment.jpeg_bytes = jpeg.getvalue()
         attachment.telegram_file_id = None
         attachment.observation = text
         photo_job = session.scalars(
             select(TelegramJob).where(
-                TelegramJob.report_id == report_id, TelegramJob.kind == "observe_photo"
+                TelegramJob.report_id == report_id,
+                TelegramJob.kind == "observe_photo",
+                func.coalesce(TelegramJob.payload["position"].as_integer(), 1)
+                == position,
             )
         ).one()
         photo_job.state = "sent"
 
 
-def run_worker(sessions, evidence, *, embeddings=None):
-    workflow = TriageWorkflow(evidence, embeddings)
+def run_worker(sessions, evidence, *, embeddings=None, evidence_model=None):
+    workflow = TriageWorkflow(evidence, embeddings, evidence_model=evidence_model)
     telegram = FakeTelegram()
     for _ in range(40):
         if not deliver_next(sessions, telegram, triage=workflow):
             return
     pytest.fail("The worker did not finish the ready triage jobs")
+
+
+class TriageResponses:
+    def __init__(self, *responses):
+        self.responses = iter(responses)
+        self.calls = 0
+
+    def complete(self, payload):
+        self.calls += 1
+        return next(self.responses)
+
+
+def test_invalid_evidence_retries_and_reuses_finished_stage_after_lease_expiry(
+    chat, client, sessions
+):
+    seed_staff(sessions)
+    sign_in(client)
+    report_id = submit_report(chat, sessions)
+    responses = TriageResponses(
+        '{"findings":[{"fact":"water_leak","evidence_id":99,"assessment":"present"}]}',
+        '{"findings":[{"fact":"water_leak","evidence_id":1,"assessment":"present"}]}',
+    )
+    run_worker(
+        sessions,
+        GroqEvidenceProvider(responses, "test-model"),
+        evidence_model="test-model",
+    )
+    with sessions.begin() as session:
+        job = latest_triage_job(session, report_id)
+        assert job.state == "pending" and job.attempts == 1
+        stages = read_progress(job).stages
+        assert stages["evidence"].state == "retrying"
+        assert stages["lexical_duplicates"].state == "succeeded"
+        assert stages["lexical_duplicates"].attempts == 1
+        now = datetime.now(UTC)
+        job.run_at = now - timedelta(seconds=1)
+        session.flush()
+        abandoned = claim_next(session, now, ("triage",))
+        assert abandoned is not None
+        job.lease_until = now - timedelta(seconds=1)
+
+    run_worker(
+        sessions,
+        GroqEvidenceProvider(responses, "test-model"),
+        evidence_model="test-model",
+    )
+    with sessions() as session:
+        job = latest_triage_job(session, report_id)
+        stages = read_progress(job).stages
+        assert job.state == "sent" and job.attempts == 3
+        assert responses.calls == stages["evidence"].attempts == 2
+        assert (
+            stages["evidence"].model == "test-model"
+            and stages["evidence"].state == "succeeded"
+        )
+        assert (
+            stages["lexical_duplicates"].attempts == 1
+            and stages["priority"].attempts == 1
+        )
+        assert latest_result(session, report_id).policy_rule_id is not None
+        assert session.get_one(Report, report_id).priority is None
+    assert "test-model" in client.get(f"/staff/reports/{report_id}").text
+
+
+def test_invalid_evidence_uses_bounded_budget_and_still_saves_duplicates(
+    chat, client, sessions
+):
+    seed_staff(sessions)
+    sign_in(client)
+    earlier = submit_report(chat, sessions)
+    run_worker(sessions, FixtureEvidence())
+    later = submit_report(chat, sessions)
+    responses = TriageResponses(*("invalid JSON",) * MAX_ATTEMPTS)
+    for attempt in range(MAX_ATTEMPTS):
+        run_worker(sessions, GroqEvidenceProvider(responses, "test-model"))
+        with sessions.begin() as session:
+            job = latest_triage_job(session, later)
+            assert job.attempts == attempt + 1
+            if attempt < MAX_ATTEMPTS - 1:
+                assert job.state == "pending"
+                job.run_at = datetime.now(UTC) - timedelta(seconds=1)
+    with sessions() as session:
+        job = latest_triage_job(session, later)
+        assert job.state == "sent" and responses.calls == MAX_ATTEMPTS
+        stages = read_progress(job).stages
+        assert (stages["evidence"].state, stages["evidence"].attempts) == (
+            "failed",
+            MAX_ATTEMPTS,
+        )
+        assert stages["lexical_duplicates"].attempts == 1
+        assert latest_result(session, later).policy_rule_id is None
+        assert (
+            session.get_one(DuplicateCandidate, (job.id, earlier)).text_similarity
+            == 1.0
+        )
+        assert session.get_one(Report, later).priority is None
+    page = client.get(f"/staff/reports/{later}")
+    assert (
+        "Evidence extraction unavailable" in page.text
+        and "Groq returned invalid triage evidence" in page.text
+    )
+
+
+def test_replaced_lease_cannot_commit_stage_output(chat, sessions):
+    report_id = submit_report(chat, sessions)
+    now = datetime.now(UTC)
+    with sessions.begin() as session:
+        claim = claim_next(session, now, ("triage",))
+        assert claim is not None
+    checkpoints = TriageCheckpoints(
+        sessions, claim, 1, can_retry=True, lease_duration=LEASE_DURATION
+    )
+
+    def lose_lease():
+        with sessions.begin() as session:
+            job = latest_triage_job(session, report_id)
+            job.lease_until = now - timedelta(seconds=1)
+            session.flush()
+            next_claim = claim_next(session, now, ("triage",))
+            assert next_claim is not None and next_claim.token != claim.token
+        return []
+
+    with pytest.raises(JobError, match="claim was replaced"):
+        checkpoints.execute(
+            "evidence", "test-input", OBSERVATIONS, lose_lease, provider="Fixture"
+        )
+    with sessions() as session:
+        job = latest_triage_job(session, report_id)
+        stage = read_progress(job).stages["evidence"]
+        assert stage.state == "running" and stage.output is None
+        assert session.get(TriageAnalysis, job.id) is None
+
+
+def test_admin_reanalysis_creates_a_new_version_and_preserves_prior_review(
+    chat, client, sessions
+):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    report_id = submit_report(chat, sessions)
+    run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
+    with sessions() as session:
+        old_analysis_id = latest_result(session, report_id).job_id
+    path = f"/staff/reports/{report_id}"
+    old_decision = f"{path}/triage/{old_analysis_id}/decision"
+    assert (
+        client.post(
+            old_decision,
+            data={
+                "version": 1,
+                "csrf_token": csrf(client.get(path)),
+                "decision": "accept",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
+    with sessions.begin() as session:
+        report = session.get_one(Report, report_id)
+        official = report.status, report.priority, report.department_id, report.version
+        staff = session.scalar(select(StaffUser))
+        staff.role = "reviewer"
+    request_path = f"{path}/triage/{old_analysis_id}/reanalyze"
+    data = {"version": official[-1], "csrf_token": csrf(client.get(path))}
+    assert client.post(request_path, data=data).status_code == 403
+    with sessions.begin() as session:
+        session.scalar(select(StaffUser)).role = "admin"
+    assert "Request re-analysis" in client.get(path).text
+    assert (
+        client.post(request_path, data=data, follow_redirects=False).status_code == 303
+    )
+    assert client.post(request_path, data=data).status_code == 409
+    assert (
+        client.post(old_decision, data={**data, "decision": "dismiss"}).status_code
+        == 409
+    )
+    run_worker(sessions, FixtureEvidence())
+    with sessions() as session:
+        report = session.get_one(Report, report_id)
+        assert (
+            report.status,
+            report.priority,
+            report.department_id,
+            report.version,
+        ) == official
+        new_job = latest_triage_job(session, report_id)
+        assert (
+            new_job.id != old_analysis_id and new_job.payload["analysis_version"] == 2
+        )
+        assert new_job.payload["previous_job_id"] == old_analysis_id
+        assert session.get_one(TriageAnalysis, new_job.id).policy_rule_id is None
+        assert (
+            session.get_one(TriageAnalysis, old_analysis_id).policy_rule_id is not None
+        )
+        prior = session.scalar(
+            select(ReportEvent).where(ReportEvent.analysis_id == old_analysis_id)
+        )
+        requested = session.scalar(
+            select(ReportEvent).where(
+                ReportEvent.action == "triage_reanalysis_requested"
+            )
+        )
+        assert (
+            prior.action == "triage_accepted" and requested.actor_id == prior.actor_id
+        )
+    page = client.get(path)
+    assert (
+        "Earlier analyses" in page.text
+        and "Analysis version 2" in page.text
+        and "Suggestion applied" in page.text
+    )
 
 
 def latest_result(session, report_id):
@@ -130,7 +363,11 @@ def test_supported_priority_uses_separate_evidence_and_requires_staff_apply(
             "school_access_blocked": ("photo", SCHOOL_BLOCKED),
         }
         report = session.get_one(Report, report_id)
-        assert (report.department_id, report.priority, report.version) == (None, None, 1)
+        assert (report.department_id, report.priority, report.version) == (
+            None,
+            None,
+            1,
+        )
         assert report.provisional_department_id == analysis.department_id
         assert not session.scalar(
             select(ReportEvent.id).where(ReportEvent.analysis_id == analysis.job_id)
@@ -156,18 +393,30 @@ def test_supported_priority_uses_separate_evidence_and_requires_staff_apply(
         )
     assert sorted(response.status_code for response in responses) == [303, 409]
     refreshed = client.get(path)
-    assert "Applied by staff" in refreshed.text and "Suggestion applied" in refreshed.text
-    assert "by reviewer" in refreshed.text and "Priority Awaiting review → High" in refreshed.text
+    assert (
+        "Applied by staff" in refreshed.text and "Suggestion applied" in refreshed.text
+    )
+    assert (
+        "by reviewer" in refreshed.text
+        and "Priority Awaiting review → High" in refreshed.text
+    )
     assert "Apply suggestion" not in refreshed.text
     with sessions() as session:
         saved = session.get_one(Report, report_id)
-        assert (saved.priority, saved.department_id, saved.version) == ("high", department_id, 2)
+        assert (saved.priority, saved.department_id, saved.version) == (
+            "high",
+            department_id,
+            2,
+        )
         event = session.scalars(
             select(ReportEvent).where(ReportEvent.analysis_id == analysis_id)
         ).one()
         assert event.action == "triage_accepted" and event.created_at is not None
         assert event.previous_priority is None and event.new_priority == "high"
-        assert event.previous_department_id is None and event.new_department_id == department_id
+        assert (
+            event.previous_department_id is None
+            and event.new_department_id == department_id
+        )
         assert session.get_one(StaffUser, event.actor_id).username == "reviewer"
 
 
@@ -179,9 +428,12 @@ def test_f17_worker_keeps_unrelated_photo_visible_without_a_priority_to_apply(
     sign_in(client)
     report_id = submit_report(chat, sessions, case.description, photo=True)
     finish_photo(sessions, report_id, case.photo_observation)
-    run_worker(sessions, FixtureEvidence(
-        ("water_leak", 1, "present"), ("school_access_blocked", 2, "present")
-    ))
+    run_worker(
+        sessions,
+        FixtureEvidence(
+            ("water_leak", 1, "present"), ("school_access_blocked", 2, "present")
+        ),
+    )
     with sessions() as session:
         analysis = latest_result(session, report_id)
         assert analysis.policy_rule_id is None
@@ -191,18 +443,34 @@ def test_f17_worker_keeps_unrelated_photo_visible_without_a_priority_to_apply(
     path = f"/staff/reports/{report_id}"
     page = client.get(path)
     assert "Cedar School" in page.text and "Olive School" in page.text
-    assert "Apply suggestion" not in page.text and "Apply suggested department" in page.text
-    assert client.post(
-        f"{path}/triage/{analysis_id}/decision",
-        data={"csrf_token": csrf(page), "version": 1, "decision": "accept", "priority": "high"},
-        follow_redirects=False,
-    ).status_code == 303
+    assert (
+        "Apply suggestion" not in page.text
+        and "Apply suggested department" in page.text
+    )
+    assert (
+        client.post(
+            f"{path}/triage/{analysis_id}/decision",
+            data={
+                "csrf_token": csrf(page),
+                "version": 1,
+                "decision": "accept",
+                "priority": "high",
+            },
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
     with sessions() as session:
         report = session.get_one(Report, report_id)
-        assert report.department_id == report.provisional_department_id and report.priority is None
+        assert (
+            report.department_id == report.provisional_department_id
+            and report.priority is None
+        )
 
 
-@pytest.mark.parametrize("change", ["retired", "edited", "mapping", "new_analysis", "legacy"])
+@pytest.mark.parametrize(
+    "change", ["retired", "edited", "mapping", "new_analysis", "legacy"]
+)
 def test_changed_policy_mapping_or_analysis_cannot_be_applied(
     chat, client, sessions, change
 ):
@@ -221,7 +489,10 @@ def test_changed_policy_mapping_or_analysis_cannot_be_applied(
         elif change == "edited":
             policy.priority = "high"
         elif change == "mapping":
-            session.get_one(Department, analysis.department_id).code = "utility"
+            category = session.scalars(
+                select(ReportCategory).where(ReportCategory.code == "water")
+            ).one()
+            category.department_id = None
         elif change == "new_analysis":
             queue_triage(session, report_id)
         else:
@@ -231,16 +502,22 @@ def test_changed_policy_mapping_or_analysis_cannot_be_applied(
     assert "Apply suggestion" not in page
     if change == "edited":
         assert "Suggested priority" in page and ">Medium<" in page
-    assert client.post(
-        f"{path}/triage/{analysis_id}/decision",
-        data={"csrf_token": token, "version": 1, "decision": "accept"},
-    ).status_code == 409
+    assert (
+        client.post(
+            f"{path}/triage/{analysis_id}/decision",
+            data={"csrf_token": token, "version": 1, "decision": "accept"},
+        ).status_code
+        == 409
+    )
     with sessions() as session:
         report = session.get_one(Report, report_id)
         assert report.priority is None and report.department_id is None
-        assert session.scalar(
-            select(ReportEvent.id).where(ReportEvent.analysis_id == analysis_id)
-        ) is None
+        assert (
+            session.scalar(
+                select(ReportEvent.id).where(ReportEvent.analysis_id == analysis_id)
+            )
+            is None
+        )
 
 
 def test_a_pending_decision_expires_when_report_closes_even_if_reopened(
@@ -255,16 +532,30 @@ def test_a_pending_decision_expires_when_report_closes_even_if_reopened(
     path = f"/staff/reports/{report_id}"
     token = csrf(client.get(path))
     for status_version, status in enumerate(("closed", "open"), start=1):
-        assert client.post(
-            f"{path}/status",
-            data={"csrf_token": token, "status_version": status_version, "status": status},
-            follow_redirects=False,
-        ).status_code == 303
+        assert (
+            client.post(
+                f"{path}/status",
+                data={
+                    "csrf_token": token,
+                    "status_version": status_version,
+                    "status": status,
+                },
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
         assert "Outdated" in client.get(path).text
-        assert client.post(
-            f"{path}/triage/{analysis_id}/decision",
-            data={"csrf_token": token, "version": status_version + 1, "decision": "accept"},
-        ).status_code == 409
+        assert (
+            client.post(
+                f"{path}/triage/{analysis_id}/decision",
+                data={
+                    "csrf_token": token,
+                    "version": status_version + 1,
+                    "decision": "accept",
+                },
+            ).status_code
+            == 409
+        )
 
 
 def test_pending_decision_requires_reviewer_and_report_scope(chat, client, sessions):
@@ -337,7 +628,9 @@ def test_missing_conflicting_or_uncertain_evidence_is_held_for_review(
     chat, sessions, description, photo, findings, reason
 ):
     category = "roads" if "pothole" in description else "water"
-    report_id = submit_report(chat, sessions, description, photo=bool(photo), category=category)
+    report_id = submit_report(
+        chat, sessions, description, photo=bool(photo), category=category
+    )
     if photo:
         finish_photo(sessions, report_id, photo)
     run_worker(sessions, FixtureEvidence(*findings))
@@ -460,9 +753,7 @@ def test_manual_review_is_preserved_and_analysis_cannot_be_rerun(
         assert latest_result(session, report_id).job_id == analysis_id
         report = session.get_one(Report, report_id)
         assert report.priority == priority
-        assert report.department_id == (
-            roads_dept if decision == "edit" else None
-        )
+        assert report.department_id == (roads_dept if decision == "edit" else None)
         event = session.scalars(
             select(ReportEvent).where(ReportEvent.analysis_id == analysis_id)
         ).one()
@@ -470,7 +761,10 @@ def test_manual_review_is_preserved_and_analysis_cannot_be_rerun(
             "triage_edited" if decision == "edit" else "triage_dismissed"
         )
         assert event.previous_department_id is None and event.previous_priority is None
-        assert (event.new_department_id, event.new_priority) == (report.department_id, priority)
+        assert (event.new_department_id, event.new_priority) == (
+            report.department_id,
+            priority,
+        )
         assert session.get_one(StaffUser, event.actor_id).username == "reviewer"
 
 

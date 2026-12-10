@@ -80,19 +80,50 @@ _SCHOOL_NAMES_AFTER_LOCATION = re.compile(
     r"([a-z][a-z0-9]*(?: [a-z][a-z0-9]*){0,2}) school\b"
 )
 _SCHOOL_ENTRANCES = (
-    "the school entrance", "the school gate", "entrance to the school",
-    "مدخل المدرسة", "بوابة المدرسة",
+    "the school entrance",
+    "the school gate",
+    "entrance to the school",
+    "مدخل المدرسة",
+    "بوابة المدرسة",
 )
 _LOCATION_QUALIFIERS = (
-    "at", "of", "near", "by", "next to", "عند", "قرب", "بجانب", "في",
+    "at",
+    "of",
+    "near",
+    "by",
+    "next to",
+    "عند",
+    "قرب",
+    "بجانب",
+    "في",
 )
-_CAUSE_PHRASES = ("because of", "due to", "blocked by", "obstructed by", "بسبب", "نتيجة")
+_CAUSE_PHRASES = (
+    "because of",
+    "due to",
+    "blocked by",
+    "obstructed by",
+    "بسبب",
+    "نتيجة",
+)
 _BLOCKAGE_VERBS = ("blocks", "is blocking", "obstructs", "يغلق", "يسد", "بتسد", "تسد")
 _ISSUE_PHRASES = {
-    "road_damage": ("pothole", "a pothole", "the pothole", "road damage", "حفرة", "الحفرة"),
+    "road_damage": (
+        "pothole",
+        "a pothole",
+        "the pothole",
+        "road damage",
+        "حفرة",
+        "الحفرة",
+    ),
     "water_leak": (
-        "water leak", "a water leak", "the water leak", "the leak", "leaking water",
-        "تسرب مياه", "تسرب المياه", "التسرب",
+        "water leak",
+        "a water leak",
+        "the water leak",
+        "the leak",
+        "leaking water",
+        "تسرب مياه",
+        "تسرب المياه",
+        "التسرب",
     ),
 }
 
@@ -119,6 +150,7 @@ class Excerpt:
     id: int
     source: Literal["description", "photo"]
     text: str
+    photo_position: int | None = None
 
 
 class Finding(BaseModel):
@@ -137,6 +169,7 @@ class Observation:
     source: str
     quote: str
     assessment: Assessment
+    photo_position: int | None = None
 
 
 class EvidenceProvider(Protocol):
@@ -177,20 +210,29 @@ class GroqEvidenceProvider:
             }
         )
         try:
-            return ModelFindings.model_validate_json(content or "").findings
+            findings = ModelFindings.model_validate_json(content or "").findings
         except ValidationError:
-            raise JobError(
-                "Groq returned invalid triage evidence", retryable=False
-            ) from None
+            raise JobError("Groq returned invalid triage evidence") from None
+        excerpt_ids = {excerpt.id for excerpt in excerpts}
+        if any(finding.evidence_id not in excerpt_ids for finding in findings):
+            raise JobError("Groq cited a missing report excerpt")
+        return findings
 
 
-def report_excerpts(description: str, photo: str | None) -> list[Excerpt]:
+def report_excerpts(
+    description: str, photos: tuple[tuple[int, str], ...]
+) -> list[Excerpt]:
     excerpts = []
-    for source, value in (("description", description), ("photo", photo)):
-        if value:
-            for line in re.split(r"(?<=[.!?؟؛])\s+|[\r\n]+", value.strip()):
-                if line.strip():
-                    excerpts.append(Excerpt(len(excerpts) + 1, source, line.strip()))
+    sources = [
+        ("description", description, None),
+        *(("photo", text, position) for position, text in photos),
+    ]
+    for source, value, position in sources:
+        for line in re.split(r"(?<=[.!?؟؛])\s+|[\r\n]+", value.strip()):
+            if line.strip():
+                excerpts.append(
+                    Excerpt(len(excerpts) + 1, source, line.strip(), position)
+                )
     return excerpts
 
 
@@ -251,7 +293,15 @@ def verify_observations(
                     continue
                 if classifications != {"present"}:
                     assessment = "uncertain"
-            verified.append(Observation(fact, excerpt.source, excerpt.text, assessment))
+            verified.append(
+                Observation(
+                    fact,
+                    excerpt.source,
+                    excerpt.text,
+                    assessment,
+                    excerpt.photo_position,
+                )
+            )
     return verified
 
 
@@ -284,7 +334,9 @@ def same_school_access(description: str, photo: str) -> bool:
     photo_names = school_names(photo)
     if description_names or photo_names:
         return len(description_names) == 1 and description_names == photo_names
-    return has_unqualified_school_access(description) and has_unqualified_school_access(photo)
+    return has_unqualified_school_access(description) and has_unqualified_school_access(
+        photo
+    )
 
 
 def starts_with_issue(text: str, issues: tuple[str, ...]) -> bool:
@@ -295,7 +347,11 @@ def photo_links_blockage_to_issue(photo: str, issues: tuple[str, ...]) -> bool:
     text = normalize_text(photo)
     for marker in _CAUSE_PHRASES:
         effect, separator, cause = text.partition(f" {normalize_text(marker)} ")
-        if separator and mentions(effect, _BLOCKED) and starts_with_issue(cause, issues):
+        if (
+            separator
+            and mentions(effect + separator, _BLOCKED)
+            and starts_with_issue(cause, issues)
+        ):
             return True
     for verb in _BLOCKAGE_VERBS:
         cause, separator, effect = text.partition(f" {normalize_text(verb)} ")

@@ -30,17 +30,24 @@ _STOP_WORDS = {
 @dataclass(frozen=True)
 class Candidate:
     matched_report_id: int
-    distance_meters: int
+    distance_meters: int | None
     minutes_apart: int
     text_similarity: float
     score: float
     semantic_similarity: float | None = None
+    location_similarity: float | None = None
 
 
 def separate_after_resolution(earlier: Report, later: Report) -> bool:
+    closed = earlier.closed_at
+    if later.pilot_workflow and earlier.closure_type in (
+        "administrative",
+        "no_response",
+    ):
+        closed = None
     return any(
         timestamp is not None and timestamp <= later.created_at
-        for timestamp in (earlier.repaired_at, earlier.closed_at)
+        for timestamp in (earlier.repaired_at, closed)
     )
 
 
@@ -52,12 +59,28 @@ def distance_meters(first: Report, second: Report) -> float:
     return 12_742_000 * asin(min(1.0, sqrt(haversine)))
 
 
-def rank_candidates(
+@dataclass(frozen=True)
+class DuplicateMatch:
+    report: Report
+    age: timedelta
+    distance: float | None
+    lexical_similarity: float
+    location_similarity: float | None
+
+
+def eligible_matches(
     report: Report,
     older_reports: list[Report],
-    embeddings: EmbeddingProvider | None = None,
-) -> list[Candidate]:
+    *,
+    window: timedelta = MATCH_WINDOW,
+    radius: int = MAX_DISTANCE_METERS,
+    categories: frozenset[str] | None = None,
+) -> list[DuplicateMatch]:
+    categories = categories or frozenset((report.category,))
     words = set(normalize_text(report.description).split()) - _STOP_WORDS
+    place_words = (
+        set(normalize_text(report.written_location or "").split()) - _STOP_WORDS
+    )
     if not words:
         return []
     eligible = []
@@ -65,49 +88,116 @@ def rank_candidates(
         age = report.created_at - older.created_at
         if (
             older.municipality_id != report.municipality_id
-            or older.category != report.category
+            or older.category not in categories
             or (older.created_at, older.id) >= (report.created_at, report.id)
-            or age > MATCH_WINDOW
+            or age > window
             or separate_after_resolution(older, report)
+            or (
+                report.pilot_workflow
+                and (
+                    older.status == "rejected"
+                    or older.closure_type == "duplicate_linked"
+                )
+            )
         ):
             continue
-        distance = distance_meters(report, older)
-        if distance > MAX_DISTANCE_METERS:
+        distance = location_similarity = None
+        if None not in (
+            report.latitude,
+            report.longitude,
+            older.latitude,
+            older.longitude,
+        ):
+            distance = distance_meters(report, older)
+            if distance > radius:
+                continue
+        elif (
+            report.pilot_workflow
+            and report.location_kind == older.location_kind == "written"
+            and place_words
+        ):
+            older_place = (
+                set(normalize_text(older.written_location or "").split()) - _STOP_WORDS
+            )
+            location_similarity = len(place_words & older_place) / len(
+                place_words | older_place
+            )
+            if location_similarity < 0.6:
+                continue
+        else:
             continue
         older_words = set(normalize_text(older.description).split()) - _STOP_WORDS
         similarity = len(words & older_words) / len(words | older_words)
         if older_words:
-            eligible.append((older, age, distance, similarity))
+            eligible.append(
+                DuplicateMatch(older, age, distance, similarity, location_similarity)
+            )
 
+    return eligible
+
+
+def rank_matches(
+    report: Report,
+    eligible: list[DuplicateMatch],
+    embeddings: EmbeddingProvider | None = None,
+    *,
+    window: timedelta = MATCH_WINDOW,
+    radius: int = MAX_DISTANCE_METERS,
+) -> list[Candidate]:
     semantics = [None] * len(eligible)
     if embeddings is not None and eligible:
+        description = report.description
+        history = [match.report.description for match in eligible]
+        if report.pilot_workflow:
+            description = normalize_text(description)
+            history = [normalize_text(text) for text in history]
         semantics = semantic_similarities(
             embeddings,
-            report.description,
-            [older.description for older, *_ in eligible],
+            description,
+            history,
         )
     candidates = []
-    for (older, age, distance, lexical), semantic in zip(
-        eligible, semantics, strict=True
-    ):
+    for match, semantic in zip(eligible, semantics, strict=True):
+        lexical, distance = match.lexical_similarity, match.distance
+        location_similarity = match.location_similarity
         text_score = lexical
         if semantic is not None and semantic > lexical:
             text_score += EMBEDDING_WEIGHT * (semantic - lexical)
-        if text_score < MIN_TEXT_SIMILARITY:
+        threshold = 0.45 if location_similarity is not None else MIN_TEXT_SIMILARITY
+        if text_score < threshold:
             continue
-        score = 0.5 * text_score + 0.3 * (1 - distance / MAX_DISTANCE_METERS)
-        score += 0.2 * (1 - age / MATCH_WINDOW)
+        location_strength = (
+            1 - distance / radius if distance is not None else 0.5 * location_similarity
+        )
+        score = 0.5 * text_score + 0.3 * location_strength
+        score += 0.2 * (1 - match.age / window)
         candidates.append(
             Candidate(
-                older.id,
-                round(distance),
-                round(age.total_seconds() / 60),
+                match.report.id,
+                round(distance) if distance is not None else None,
+                round(match.age.total_seconds() / 60),
                 lexical,
                 score,
                 semantic if text_score > lexical else None,
+                location_similarity,
             )
         )
     return sorted(
         candidates,
         key=lambda candidate: (-candidate.score, -candidate.matched_report_id),
     )[:TOP_K_DUPLICATES]
+
+
+def rank_candidates(
+    report: Report,
+    older_reports: list[Report],
+    embeddings: EmbeddingProvider | None = None,
+    *,
+    window: timedelta = MATCH_WINDOW,
+    radius: int = MAX_DISTANCE_METERS,
+    categories: frozenset[str] | None = None,
+) -> list[Candidate]:
+    matches = eligible_matches(
+        report, older_reports, window=window, radius=radius, categories=categories
+    )
+    return rank_matches(report, matches, embeddings, window=window, radius=radius)

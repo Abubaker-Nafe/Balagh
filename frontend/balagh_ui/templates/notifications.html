@@ -1,15 +1,23 @@
 {% extends "base.html" %}
 {% block title %}Notifications · Balagh{% endblock %}
 {% block content %}
-<header class="page-heading"><h1>Notification recovery</h1></header>
+<header class="page-heading">
+  {% if report_id %}<a class="back-link" href="/staff/reports/{{ report_id }}">← BLG-{{ "%06d"|format(report_id) }}</a>{% endif %}
+  <h1>Report notifications</h1>
+</header>
+{% set report_filter = '&report_id=' ~ report_id if report_id else '' %}
+<nav class="category-filter" aria-label="Notification filters">
+  <a href="/staff/notifications?view=all{{ report_filter }}"{% if view == 'all' %} aria-current="page"{% endif %}>All deliveries</a>
+  <a href="/staff/notifications?view=recovery{{ report_filter }}"{% if view == 'recovery' %} aria-current="page"{% endif %}>Failures and retries</a>
+</nav>
 <section class="panel detail-panel">
   {% if rows %}
   <ul class="history">
-    {% for job, report_id in rows %}
+    {% for job, related_id, label in rows %}
     <li>
-      <a href="/staff/reports/{{ report_id }}">BLG-{{ "%06d"|format(report_id) }}</a>
+      <a href="/staff/reports/{{ related_id }}">BLG-{{ "%06d"|format(related_id) }}</a> · {{ label }}
       <span class="status-chip status-{{ job.state }}">{{ job.state|capitalize }}</span>
-      <p>{{ job.attempts }} delivery attempts</p>
+      <p>{{ job.attempts }} delivery {{ 'attempt' if job.attempts == 1 else 'attempts' }}{% if job.sent_at %} · {{ job.sent_at.strftime("%d %b %Y, %H:%M %Z") }}{% endif %}</p>
       {% if history.get(job.id) %}
       <ol>
         {% for attempt in history[job.id] %}
@@ -28,7 +36,7 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p>No failed or manually retried report notifications.</p>
+  <p>{{ 'No failed or manually retried report notifications.' if view == 'recovery' else 'No report notifications yet.' }}</p>
   {% endif %}
 </section>
 {% endblock %}

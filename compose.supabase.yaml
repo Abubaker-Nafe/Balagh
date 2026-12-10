@@ -3,6 +3,7 @@ services:
     profiles: ["local-db"]
 
   migrate:
+    profiles: ["migration"]
     depends_on: !reset {}
     command: ["sh", "-c", "python -m balagh prepare-supabase && alembic upgrade head && python -m balagh seed-reviewer"]
     environment: &supabase
@@ -10,7 +11,9 @@ services:
       DATABASE_SCHEMA: balagh
 
   api:
+    depends_on: !reset {}
     environment: *supabase
 
   worker:
+    depends_on: !reset {}
     environment: *supabase

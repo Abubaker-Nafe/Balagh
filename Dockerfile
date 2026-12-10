@@ -7,7 +7,10 @@ WORKDIR /app
 COPY pyproject.toml alembic.ini ./
 COPY backend ./backend
 COPY frontend ./frontend
-RUN useradd --system --no-create-home balagh \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --no-create-home balagh \
     && if [ "$BALAGH_BUILD_EMBEDDINGS" = "true" ]; then \
         pip install --no-cache-dir '.[embeddings]' \
         && python -c 'from balagh.triage.embeddings import FastEmbedProvider; FastEmbedProvider(download=True)' \

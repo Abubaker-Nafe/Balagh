@@ -1,0 +1,65 @@
+{% extends "citizen_base.html" %}
+{% block title %}{{ report.reference }} · بلاغ{% endblock %}
+{% block content %}
+<header class="page-heading"><h1><bdi>{{ report.reference }}</bdi></h1><p>{{ status_labels[report.status] }}</p></header>
+<section class="panel detail-panel">
+  <h2>وصف البلاغ</h2>
+  <p dir="auto">{{ report.description }}</p>
+  <p>تاريخ الإرسال <time datetime="{{ report.created_at.isoformat() }}"><bdi>{{ report.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</bdi></time></p>
+  {% if question %}
+  <h3>معلومات مطلوبة</h3>
+  <p dir="auto">{{ question }}</p>
+  <p>أرسل ردّك عبر الرسالة التي وصلك بها السؤال في تيليجرام.</p>
+  {% endif %}
+</section>
+{% if timeline %}
+<section class="panel detail-panel">
+  <h2>متابعة الحالة</h2>
+  <ol class="history">
+    {% for event in timeline %}
+    <li>
+      <strong>{{ event.label }}</strong>
+      {% if event.message %}<p dir="auto">{{ event.message }}</p>{% endif %}
+      <time datetime="{{ event.created_at.isoformat() }}"><bdi>{{ event.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</bdi></time>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+{% if can_feedback or feedback %}
+<section class="panel detail-panel">
+  <h2>تقييم الحل</h2>
+  {% if feedback %}
+  <p>تقييمك <bdi>{{ feedback.rating }}/5</bdi></p>
+  {% if feedback.comment %}<p dir="auto">{{ feedback.comment }}</p>{% endif %}
+  {% else %}
+  <form action="/citizen/reports/{{ report.id }}/feedback" method="post">
+    <input name="csrf_token" type="hidden" value="{{ viewer.csrf_token }}">
+    <div class="form-field">
+      <label for="rating">التقييم من ١ إلى ٥</label>
+      <select id="rating" name="rating" required>
+        <option value="">اختر تقييماً</option>
+        {% for rating in range(1, 6) %}<option value="{{ rating }}">{{ rating }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="form-field"><label for="comment">ملاحظة (اختياري)</label><textarea id="comment" name="comment" rows="3" maxlength="500" dir="auto"></textarea></div>
+    <button type="submit" class="primary-button">إرسال التقييم</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% if can_reopen or reopen_pending %}
+<section class="panel detail-panel">
+  <h2>إعادة فتح البلاغ</h2>
+  {% if reopen_pending %}
+  <p>طلبك بانتظار مراجعة البلدية.</p>
+  {% else %}
+  <form action="/citizen/reports/{{ report.id }}/reopen" method="post">
+    <input name="csrf_token" type="hidden" value="{{ viewer.csrf_token }}">
+    <div class="form-field"><label for="reason">سبب الطلب</label><textarea id="reason" name="reason" rows="3" maxlength="250" dir="auto" required></textarea></div>
+    <button type="submit" class="secondary-button">طلب إعادة الفتح</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -1,9 +1,8 @@
 import logging
 import time
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 from sqlalchemy import and_, or_, select, true
@@ -18,19 +17,29 @@ from balagh.intake import (
     finish_transcription,
     transcription_draft,
 )
-from balagh.jobs import JobError
+from balagh.jobs import Claim, JobError, claimed_job
+from balagh.knowledge_ingestion import ingest_next
+from balagh.knowledge_telegram import public_answer_payload
 from balagh.media import GroqMediaProvider, MediaProcessor
 from balagh.models import (
     CitizenAccount,
+    Report,
     ReportPhoto,
     TelegramDeliveryAttempt,
     TelegramJob,
 )
+from balagh.report_workflow import expire_next_information_request
 from balagh.telegram import TelegramClient
-from balagh.triage.embeddings import EmbeddingUnavailable, FastEmbedProvider
+from balagh.triage.checkpoints import TriageCheckpoints
+from balagh.triage.embeddings import (
+    EMBEDDING_MODEL,
+    EmbeddingProvider,
+    FastEmbedProvider,
+)
 from balagh.triage.evidence import GroqEvidenceProvider
 from balagh.triage.store import prepare_triage, save_triage
 from balagh.triage.workflow import TriageResult, TriageWorkflow
+from balagh.website_links import WebsiteLinks
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=60)
@@ -40,16 +49,6 @@ logger = logging.getLogger(__name__)
 
 class MessageSender(Protocol):
     def send_message(self, payload: dict[str, Any]) -> int | None: ...
-
-
-@dataclass(frozen=True)
-class Claim:
-    job_id: int
-    token: UUID
-    attempts: int
-    kind: str
-    report_id: int | None
-    payload: dict[str, Any]
 
 
 def claim_next(
@@ -105,14 +104,6 @@ def claim_next(
     )
 
 
-def claimed_job(session: Session, claim: Claim) -> TelegramJob | None:
-    return session.scalar(
-        select(TelegramJob)
-        .where(TelegramJob.id == claim.job_id, TelegramJob.lease_token == claim.token)
-        .with_for_update()
-    )
-
-
 def record_delivery_attempt(
     session: Session,
     job: TelegramJob,
@@ -165,7 +156,7 @@ def finish_job(
     if job.kind == "transcribe":
         finish_transcription(session, job, result if isinstance(result, str) else None)
     elif job.kind == "observe_photo" and isinstance(result, str):
-        session.get_one(ReportPhoto, job.report_id).observation = result
+        session.get_one(ReportPhoto, (job.report_id, job.payload.get("position", 1))).observation = result
     elif job.kind == "triage" and isinstance(result, TriageResult):
         save_triage(session, job, result)
 
@@ -193,22 +184,24 @@ def process_media(
             file_id = draft.voice_file_id if draft else None
         return media.transcribe(file_id) if file_id else None
 
+    photo_key = (claim.report_id, claim.payload.get("position", 1))
     with sessions() as session:
-        photo = session.get(ReportPhoto, claim.report_id)
+        photo = session.get(ReportPhoto, photo_key)
         if photo is None:
             raise JobError("Report photo is missing", retryable=False)
         jpeg = photo.jpeg_bytes
         file_id = photo.telegram_file_id
+        pilot = session.scalar(select(Report.pilot_workflow).where(Report.id == claim.report_id))
     if jpeg is None:
         if not file_id:
             raise JobError("Telegram photo is missing", retryable=False)
-        jpeg = media.download_photo(file_id)
-        # Commit the original photo before calling vision so reviewers can open
+        jpeg = media.download_photo(file_id, pilot=bool(pilot))
+        # Commit the validated photo before calling vision so reviewers can open
         # it while analysis is pending and retries can reuse the stored bytes.
         with sessions.begin() as session:
             if claimed_job(session, claim) is None:
                 return None
-            photo = session.get_one(ReportPhoto, claim.report_id)
+            photo = session.get_one(ReportPhoto, photo_key)
             photo.jpeg_bytes = jpeg
             photo.telegram_file_id = None
     return media.provider.observe(jpeg)
@@ -219,6 +212,12 @@ def deliver_next(
     sender: MessageSender,
     media: MediaProcessor | None = None,
     triage: TriageWorkflow | None = None,
+    *,
+    website_links: WebsiteLinks | None = None,
+    knowledge_enabled: bool = False,
+    knowledge_embeddings: EmbeddingProvider | None = None,
+    pilot_lookback_days: int = 90,
+    pilot_radius_meters: int = 150,
 ) -> bool:
     kinds = ["message"]
     if media is not None:
@@ -228,30 +227,48 @@ def deliver_next(
     with sessions.begin() as session:
         now = datetime.now(UTC)
         expired_draft = expire_next_idle_draft(session, now)
+        expired_request = expire_next_information_request(session, now)
         claim = claim_next(session, now, tuple(kinds))
     if claim is None:
-        return expired_draft
+        return expired_draft or expired_request
 
     error = None
     result = None
     message_id = None
     try:
         if claim.kind == "message":
-            recipient_id = claim.payload.get("chat_id")
+            payload = claim.payload
+            recipient_id = payload.get("chat_id")
             if isinstance(recipient_id, int):
                 with sessions() as session:
                     citizen = session.get(CitizenAccount, recipient_id)
                     if citizen is not None and citizen.blocked:
                         raise JobError("Citizen access is blocked", retryable=False)
-            message_id = sender.send_message(claim.payload)
+                    if "website_nonce" in payload:
+                        if website_links is None:
+                            raise JobError("Website links are disabled", retryable=False)
+                        payload = website_links.delivery_payload(session, payload, datetime.now(UTC))
+                    elif "knowledge_question" in payload:
+                        payload = public_answer_payload(
+                            session, payload, knowledge_embeddings, enabled=knowledge_enabled,
+                            public_base_url=website_links.origin if website_links else "",
+                        )
+            message_id = sender.send_message(payload)
         elif (
             claim.kind == "triage"
             and triage is not None
             and claim.report_id is not None
         ):
             with sessions() as session:
-                report_input = prepare_triage(session, claim.report_id)
-            result = triage.run(report_input)
+                report_input = prepare_triage(
+                    session, claim.report_id, pilot_lookback_days=pilot_lookback_days,
+                    pilot_radius_meters=pilot_radius_meters,
+                )
+            checkpoints = TriageCheckpoints(
+                sessions, claim, report_input.report.version,
+                can_retry=claim.attempts < MAX_ATTEMPTS, lease_duration=LEASE_DURATION,
+            )
+            result = triage.run(report_input, checkpoints)
         elif media is not None:
             result = process_media(sessions, claim, media)
         else:
@@ -265,6 +282,7 @@ def deliver_next(
 
 def main() -> None:
     settings = Settings()
+    website_links = WebsiteLinks.from_settings(settings)
     token = settings.telegram_bot_token.get_secret_value()
     if not token:
         raise SystemExit(
@@ -272,27 +290,34 @@ def main() -> None:
         )
 
     logging.basicConfig(level=logging.WARNING)
-    embeddings = None
-    if settings.duplicate_embeddings_enabled:
-        try:
-            embeddings = FastEmbedProvider()
-        except EmbeddingUnavailable:
-            logger.warning(
-                "Cached multilingual model unavailable. Using lexical matching."
-            )
+    embeddings = FastEmbedProvider() if (
+        settings.duplicate_embeddings_enabled or settings.knowledge_base_enabled
+    ) else None
     engine = open_database(settings.database_url, settings.database_schema)
     sessions = sessionmaker(engine)
     try:
         with httpx.Client(timeout=10) as client:
             telegram = TelegramClient(token, client)
-            media = MediaProcessor(telegram, GroqMediaProvider(settings, client))
+            media = MediaProcessor(
+                telegram, GroqMediaProvider(settings, client), settings.pilot_image_max_bytes
+            )
             groq = GroqClient(settings.groq_api_key.get_secret_value(), client)
             triage = TriageWorkflow(
-                GroqEvidenceProvider(groq, settings.groq_triage_model), embeddings
+                GroqEvidenceProvider(groq, settings.groq_triage_model),
+                embeddings if settings.duplicate_embeddings_enabled else None,
+                evidence_model=settings.groq_triage_model, embedding_model=EMBEDDING_MODEL,
             )
             while True:
                 try:
-                    if not deliver_next(sessions, telegram, media, triage):
+                    handled = deliver_next(
+                        sessions, telegram, media, triage, website_links=website_links,
+                        knowledge_enabled=settings.knowledge_base_enabled, knowledge_embeddings=embeddings,
+                        pilot_lookback_days=settings.pilot_duplicate_lookback_days,
+                        pilot_radius_meters=settings.pilot_duplicate_radius_meters,
+                    )
+                    if settings.knowledge_base_enabled and embeddings is not None:
+                        handled = ingest_next(sessions, embeddings) or handled
+                    if not handled:
                         time.sleep(0.5)
                 except DBAPIError:
                     logger.warning("Worker database operation failed. Retrying.")

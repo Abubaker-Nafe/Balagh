@@ -5,22 +5,22 @@
   <h1>History</h1>
 </header>
 
-<form method="get" action="/staff/history" class="panel history-filters" aria-label="Filter closed reports">
+<form method="get" action="/staff/history" class="panel history-filters" aria-label="Filter ended reports">
   <div class="history-filter-fields">
     <div class="form-field">
-      <label for="date_from">Closed from (UTC)</label>
+      <label for="date_from">Ended from (UTC)</label>
       <input type="date" id="date_from" name="date_from" value="{{ date_from }}">
     </div>
     <div class="form-field">
-      <label for="date_to">Closed through (UTC)</label>
+      <label for="date_to">Ended through (UTC)</label>
       <input type="date" id="date_to" name="date_to" value="{{ date_to }}">
     </div>
     <div class="form-field">
       <label for="category">Category</label>
       <select id="category" name="category">
         <option value="">All categories</option>
-        {% for code in categories %}
-        <option value="{{ code }}"{% if category == code %} selected{% endif %}>{{ code|capitalize }}</option>
+        {% for code, name in categories.items() %}
+        <option value="{{ code }}"{% if category == code %} selected{% endif %}>{{ name }}</option>
         {% endfor %}
       </select>
     </div>
@@ -40,7 +40,7 @@
 
 {% if not error %}
 <section class="panel history-results" aria-labelledby="history-results-title">
-  <h2 id="history-results-title">{{ reports|length }} closed {{ "report" if reports|length == 1 else "reports" }}</h2>
+  <h2 id="history-results-title">{{ reports|length }} {{ "report" if reports|length == 1 else "reports" }}</h2>
   {% if reports %}
   <ul class="category-reports">
     {% for report, department in reports %}
@@ -48,9 +48,10 @@
       <div class="queue-report-heading">
         <div class="report-identity">
           <a class="report-link" href="/staff/reports/{{ report.id }}">{{ report.reference }}</a>
-          <time datetime="{{ report.closed_at.isoformat() }}">Closed {{ report.closed_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+          {% set ended_at = report.closed_at or report.status_changed_at %}
+          <time datetime="{{ ended_at.isoformat() }}">{{ report_status_labels[report.status] }} {{ ended_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
         </div>
-        <span class="category-chip category-{{ report.category }}">{{ report.category|capitalize }}</span>
+        <span class="category-chip category-{{ report.category }}">{{ categories.get(report.category, report.category|capitalize) }}</span>
       </div>
       <p class="report-summary" dir="auto">{{ report.description|truncate(250) }}</p>
       <dl class="queue-report-fields">
@@ -67,7 +68,7 @@
     {% endfor %}
   </ul>
   {% else %}
-  <p class="queue-empty">{{ "No closed reports match these filters." if filtered else "Closed reports will appear here." }}</p>
+  <p class="queue-empty">{{ "No reports match these filters." if filtered else "Closed and rejected reports will appear here." }}</p>
   {% endif %}
 </section>
 {% endif %}

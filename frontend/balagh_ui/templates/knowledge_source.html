@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ source.title }} · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><a href="/staff/knowledge/search">← Search policies</a><h1 dir="auto">{{ source.title }}</h1></header>
+<section class="panel detail-panel">
+  <h2 dir="auto">{{ source.section }}</h2>
+  <p>Version {{ source.version }} · {{ source.scope|capitalize }}</p>
+  <p class="description" dir="auto">{{ source.content }}</p>
+</section>
+{% endblock %}

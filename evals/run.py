@@ -125,7 +125,7 @@ def evaluate_case(
         for rule in rules
         if rule.active and rule.category in (None, case.submitted_category)
     }
-    report_input = TriageInput(report, None, None, list(case_rules.values()), [])
+    report_input = TriageInput(report, (), None, list(case_rules.values()), [])
 
     def run_triage(source: TriageInput) -> Prediction:
         result = workflow.run(source)
@@ -139,7 +139,9 @@ def evaluate_case(
 
     confirmed_text = run_triage(report_input)
     text_and_photo = (
-        run_triage(replace(report_input, photo_observation=case.photo_observation))
+        run_triage(
+            replace(report_input, photo_observations=((1, case.photo_observation),))
+        )
         if case.photo_observation is not None
         else confirmed_text
     )

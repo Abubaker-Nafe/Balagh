@@ -4,9 +4,9 @@ from io import BytesIO
 from typing import Protocol
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageOps
 
-from balagh.config import Settings
+from balagh.config import DEFAULT_PILOT_IMAGE_BYTES, Settings
 from balagh.groq import GroqClient
 from balagh.jobs import JobError
 
@@ -15,6 +15,8 @@ MAX_VOICE_BYTES = 2 * 1024 * 1024
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
 MAX_PHOTO_PIXELS = 4_000_000
 MAX_DESCRIPTION_LENGTH = 1000
+PILOT_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
+PILOT_IMAGE_MIME_TYPES = frozenset(("image/jpeg", "image/png", "image/webp"))
 
 
 class FileDownloader(Protocol):
@@ -34,10 +36,38 @@ def checked_text(value: object, operation: str) -> str:
     return text
 
 
+def validated_photo(data: bytes, *, max_bytes: int, pilot: bool) -> bytes:
+    if len(data) > max_bytes:
+        raise JobError("Photo is too large", retryable=False)
+    try:
+        formats = PILOT_IMAGE_FORMATS if pilot else ("JPEG",)
+        with Image.open(BytesIO(data), formats=formats) as image:
+            if image.width * image.height > MAX_PHOTO_PIXELS:
+                raise JobError("Photo dimensions are too large", retryable=False)
+            if getattr(image, "is_animated", False):
+                raise JobError("Send a still photo", retryable=False)
+            image.load()
+            if image.format == "JPEG":
+                return data
+            # Normalize supported non-JPEG files for vision and existing private storage.
+            rgba = ImageOps.exif_transpose(image).convert("RGBA")
+            jpeg = Image.new("RGB", rgba.size, "white")
+            jpeg.paste(rgba, mask=rgba.getchannel("A"))
+            buffer = BytesIO()
+            jpeg.save(buffer, "JPEG", quality=85, optimize=True)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        expected = "JPEG, PNG, or WebP" if pilot else "JPEG"
+        raise JobError(f"Photo must be a readable {expected}", retryable=False) from None
+    if buffer.tell() > max_bytes:
+        raise JobError("Processed photo is too large", retryable=False)
+    return buffer.getvalue()
+
+
 @dataclass(frozen=True)
 class MediaProcessor:
     files: FileDownloader
     provider: MediaProvider
+    pilot_image_max_bytes: int = DEFAULT_PILOT_IMAGE_BYTES
 
     def transcribe(self, file_id: str) -> str:
         audio = self.files.download_file(file_id, MAX_VOICE_BYTES)
@@ -47,18 +77,9 @@ class MediaProcessor:
             )
         return self.provider.transcribe(audio)
 
-    def download_photo(self, file_id: str) -> bytes:
-        data = self.files.download_file(file_id, MAX_PHOTO_BYTES)
-        if len(data) > MAX_PHOTO_BYTES:
-            raise JobError("Photo is too large", retryable=False)
-        try:
-            with Image.open(BytesIO(data), formats=("JPEG",)) as image:
-                if image.width * image.height > MAX_PHOTO_PIXELS:
-                    raise JobError("Photo dimensions are too large", retryable=False)
-                image.load()
-        except (OSError, ValueError, Image.DecompressionBombError):
-            raise JobError("Photo must be a readable JPEG", retryable=False) from None
-        return data
+    def download_photo(self, file_id: str, *, pilot: bool = False) -> bytes:
+        limit = self.pilot_image_max_bytes if pilot else MAX_PHOTO_BYTES
+        return validated_photo(self.files.download_file(file_id, limit), max_bytes=limit, pilot=pilot)
 
 
 class GroqMediaProvider:

@@ -1,0 +1,326 @@
+from datetime import UTC, datetime
+from hashlib import sha256
+from pathlib import PurePosixPath
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import RedirectResponse
+from sqlalchemy import delete, func, select, update
+
+from balagh.knowledge_ingestion import MODEL_VERSION
+from balagh.knowledge_models import (
+    KnowledgeChunk,
+    KnowledgeDocument,
+    KnowledgeIngestionJob,
+    KnowledgeVersion,
+)
+from balagh.knowledge_parser import MAX_FILE_BYTES, DocumentRejected, clean_text
+from balagh.knowledge_retrieval import (
+    MAX_QUESTION_LENGTH,
+    cited_excerpt,
+    get_source,
+    retrieve,
+)
+from balagh.models import Department, MunicipalAudit, StaffUser
+from balagh.staff import (
+    DatabaseSession,
+    PageReviewer,
+    Reviewer,
+    require_action,
+    scoped_department,
+    templates,
+    verify_csrf,
+)
+from balagh.staff_accounts import admin_change
+
+router = APIRouter(prefix="/staff/knowledge")
+public_router = APIRouter(prefix="/knowledge")
+DOCUMENT_TYPES = {
+    "pdf": {"application/pdf"},
+    "txt": {"text/plain"},
+    "md": {"text/plain", "text/markdown", "text/x-markdown"},
+}
+
+
+def require_knowledge(request: Request) -> None:
+    if not request.app.state.knowledge_base_enabled:
+        raise HTTPException(status_code=404, detail="Knowledge Base is unavailable.")
+
+
+def admin_document(session: DatabaseSession, reviewer: StaffUser, document_id: int, *, lock=False):
+    query = select(KnowledgeDocument).where(
+        KnowledgeDocument.id == document_id,
+        KnowledgeDocument.municipality_id == reviewer.municipality_id,
+        KnowledgeDocument.deleted_at.is_(None),
+    )
+    document = session.scalar(query.with_for_update() if lock else query)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+    return document
+
+
+def valid_upload(file: UploadFile) -> tuple[str, str, bytes]:
+    try:
+        name = clean_text(PurePosixPath((file.filename or "").replace("\\", "/")).name)
+    except DocumentRejected:
+        raise HTTPException(status_code=422, detail="Enter a valid file name.") from None
+    file_type = PurePosixPath(name).suffix.casefold().lstrip(".")
+    if len(name) > 180 or file_type not in DOCUMENT_TYPES:
+        raise HTTPException(status_code=422, detail="Choose a PDF, UTF-8 text, or Markdown file.")
+    if file.content_type not in DOCUMENT_TYPES[file_type] | {None, "application/octet-stream"}:
+        raise HTTPException(status_code=422, detail="The file type does not match its extension.")
+    data = file.file.read(MAX_FILE_BYTES + 1)
+    if not data or len(data) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=422, detail="Upload a nonempty file of at most 5 MiB.")
+    return name, file_type, data
+
+
+def audit_change(session, reviewer, document, action, before, after) -> None:
+    session.add(MunicipalAudit(
+        municipality_id=document.municipality_id, actor_id=reviewer.id, action=action,
+        subject_id=document.id, before=before, after=after,
+    ))
+
+
+def enqueue_version(
+    session, reviewer, document, upload, *,
+    access_scope: str, department_id: int | None, reindex_of: int | None = None,
+) -> KnowledgeVersion:
+    name, file_type, data = upload
+    number = session.scalar(
+        select(func.max(KnowledgeVersion.number)).where(KnowledgeVersion.document_id == document.id)
+    ) or 0
+    version = KnowledgeVersion(
+        document_id=document.id, municipality_id=document.municipality_id,
+        access_scope=access_scope, department_id=department_id,
+        number=number + 1, file_name=name, file_type=file_type, file_bytes=data,
+        file_sha256=sha256(data).hexdigest(), uploaded_by=reviewer.id, embedding_model=MODEL_VERSION,
+    )
+    session.add(version)
+    session.flush()
+    session.add(KnowledgeIngestionJob(version_id=version.id))
+    audit_change(session, reviewer, document, "knowledge_version_added", {}, {
+        "version": version.number, "scope": access_scope, "department_id": department_id,
+        "file_sha256": version.file_sha256, "reindex_of": reindex_of,
+    })
+    return version
+
+
+@router.get("/search")
+def knowledge_search(request: Request, reviewer: PageReviewer):
+    require_knowledge(request)
+    require_action(reviewer, "search_knowledge")
+    return templates.TemplateResponse(request, "knowledge_search.html", {"reviewer": reviewer})
+
+
+@router.post("/search")
+def search_sources(
+    request: Request, session: DatabaseSession, reviewer: Reviewer,
+    csrf_token: Annotated[str, Form()],
+    question: Annotated[str, Form(min_length=1, max_length=MAX_QUESTION_LENGTH)],
+):
+    require_knowledge(request)
+    require_action(reviewer, "search_knowledge")
+    verify_csrf(request, csrf_token)
+    sources = retrieve(session, question, request.app.state.knowledge_embeddings, reviewer)
+    return templates.TemplateResponse(request, "knowledge_search.html", {
+        "reviewer": reviewer, "question": question, "sources": sources, "answer": cited_excerpt(question, sources),
+    })
+
+
+@router.get("/sources/{chunk_id:int}")
+def staff_source(request: Request, session: DatabaseSession, reviewer: PageReviewer, chunk_id: int):
+    require_knowledge(request)
+    require_action(reviewer, "search_knowledge")
+    source = get_source(session, chunk_id, reviewer)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found.")
+    return templates.TemplateResponse(request, "knowledge_source.html", {"reviewer": reviewer, "source": source})
+
+
+@public_router.get("/sources/{chunk_id:int}")
+def public_source(request: Request, session: DatabaseSession, chunk_id: int):
+    require_knowledge(request)
+    source = get_source(session, chunk_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found.")
+    return templates.TemplateResponse(request, "knowledge_public_source.html", {"source": source})
+
+
+@router.get("")
+def document_list(request: Request, session: DatabaseSession, reviewer: PageReviewer):
+    require_knowledge(request)
+    require_action(reviewer, "administer")
+    documents = session.execute(
+        select(KnowledgeDocument, Department.name, KnowledgeVersion.number, KnowledgeVersion.access_scope)
+        .outerjoin(KnowledgeVersion, (KnowledgeVersion.document_id == KnowledgeDocument.id)
+                   & (KnowledgeVersion.status == "active"))
+        .outerjoin(Department, KnowledgeVersion.department_id == Department.id)
+        .where(KnowledgeDocument.municipality_id == reviewer.municipality_id, KnowledgeDocument.deleted_at.is_(None))
+        .order_by(KnowledgeDocument.title, KnowledgeDocument.id)
+    ).all()
+    departments = session.scalars(
+        select(Department).where(Department.municipality_id == reviewer.municipality_id).order_by(Department.name)
+    ).all()
+    return templates.TemplateResponse(
+        request, "knowledge_documents.html", {"reviewer": reviewer, "documents": documents, "departments": departments},
+    )
+
+
+@router.post("")
+def create_document(
+    request: Request, session: DatabaseSession, reviewer: Reviewer,
+    csrf_token: Annotated[str, Form()], title: Annotated[str, Form(min_length=1, max_length=160)],
+    access_scope: Annotated[Literal["public", "internal"], Form()],
+    file: Annotated[UploadFile, File()], department_id: Annotated[int, Form(ge=0)] = 0,
+):
+    require_knowledge(request)
+    admin_change(request, session, reviewer, csrf_token)
+    try:
+        title = clean_text(title)
+    except DocumentRejected:
+        title = ""
+    if not title:
+        raise HTTPException(status_code=422, detail="Enter a document title.")
+    if department_id:
+        scoped_department(session, reviewer, department_id)
+    upload = valid_upload(file)
+    document = KnowledgeDocument(municipality_id=reviewer.municipality_id, title=title)
+    session.add(document)
+    session.flush()
+    enqueue_version(session, reviewer, document, upload, access_scope=access_scope, department_id=department_id or None)
+    href = f"/staff/knowledge/{document.id}"
+    session.commit()
+    return RedirectResponse(href, status_code=303)
+
+
+@router.get("/{document_id:int}")
+def document_detail(request: Request, session: DatabaseSession, reviewer: PageReviewer, document_id: int):
+    require_knowledge(request)
+    require_action(reviewer, "administer")
+    document = admin_document(session, reviewer, document_id)
+    versions = session.execute(
+        select(KnowledgeVersion, KnowledgeIngestionJob, Department.name)
+        .join(KnowledgeIngestionJob, KnowledgeIngestionJob.version_id == KnowledgeVersion.id)
+        .outerjoin(Department, KnowledgeVersion.department_id == Department.id)
+        .where(KnowledgeVersion.document_id == document.id)
+        .order_by(KnowledgeVersion.number.desc())
+    ).all()
+    active_number = next((version.number for version, _, _ in versions if version.status == "active"), 0)
+    departments = session.scalars(
+        select(Department).where(Department.municipality_id == reviewer.municipality_id).order_by(Department.name)
+    ).all()
+    return templates.TemplateResponse(
+        request, "knowledge_document.html", {
+            "reviewer": reviewer, "document": document, "versions": versions,
+            "active_number": active_number, "departments": departments, "latest": versions[0][0],
+        },
+    )
+
+
+@router.get("/{document_id:int}/versions/{version_number:int}")
+def preview_version(
+    request: Request, session: DatabaseSession, reviewer: PageReviewer, document_id: int, version_number: int,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    require_knowledge(request)
+    require_action(reviewer, "administer")
+    document = admin_document(session, reviewer, document_id)
+    chunks = session.scalars(
+        select(KnowledgeChunk).join(KnowledgeVersion, KnowledgeVersion.id == KnowledgeChunk.version_id)
+        .where(KnowledgeVersion.document_id == document_id, KnowledgeVersion.number == version_number)
+        .order_by(KnowledgeChunk.position).offset(offset).limit(21)
+    ).all()
+    if not chunks:
+        raise HTTPException(status_code=404, detail="No indexed text was found for this version.")
+    return templates.TemplateResponse(request, "knowledge_preview.html", {
+        "reviewer": reviewer, "document": document, "version_number": version_number,
+        "chunks": chunks[:20], "offset": offset, "more": len(chunks) > 20,
+    })
+
+
+@router.post("/{document_id:int}/versions")
+def replace_document(
+    request: Request, session: DatabaseSession, reviewer: Reviewer, document_id: int,
+    csrf_token: Annotated[str, Form()], file: Annotated[UploadFile, File()],
+    access_scope: Annotated[Literal["public", "internal"] | None, Form()] = None,
+    department_id: Annotated[int | None, Form(ge=0)] = None,
+):
+    require_knowledge(request)
+    admin_change(request, session, reviewer, csrf_token)
+    document = admin_document(session, reviewer, document_id, lock=True)
+    latest = session.scalar(
+        select(KnowledgeVersion).where(KnowledgeVersion.document_id == document_id)
+        .order_by(KnowledgeVersion.number.desc()).limit(1)
+    )
+    if department_id:
+        scoped_department(session, reviewer, department_id)
+    enqueue_version(
+        session, reviewer, document, valid_upload(file), access_scope=access_scope or latest.access_scope,
+        department_id=latest.department_id if department_id is None else department_id or None,
+    )
+    session.commit()
+    return RedirectResponse(f"/staff/knowledge/{document_id}", status_code=303)
+
+
+@router.post("/{document_id:int}/actions")
+def change_document(
+    request: Request, session: DatabaseSession, reviewer: Reviewer, document_id: int,
+    csrf_token: Annotated[str, Form()],
+    action: Annotated[Literal["activate", "deactivate", "reindex", "delete"], Form()],
+    active_number: Annotated[int, Form(ge=0)], version_number: Annotated[int, Form(ge=1)] = 1,
+    confirmed: Annotated[bool, Form()] = False,
+):
+    require_knowledge(request)
+    admin_change(request, session, reviewer, csrf_token)
+    document = admin_document(session, reviewer, document_id, lock=True)
+    versions = KnowledgeVersion.document_id == document.id
+    active = session.scalar(select(KnowledgeVersion).where(versions, KnowledgeVersion.status == "active"))
+    if (active.number if active else 0) != active_number:
+        raise HTTPException(status_code=409, detail="The active version changed. Refresh the document.")
+    if action == "delete":
+        if not confirmed:
+            raise HTTPException(status_code=422, detail="Confirm permanent removal of document content.")
+        version_ids = select(KnowledgeVersion.id).where(versions)
+        # Same lock order as the worker. Completed job history stays, but any
+        # intermediate extracted content must be removed with the source.
+        session.execute(update(KnowledgeIngestionJob).where(
+            KnowledgeIngestionJob.version_id.in_(version_ids),
+            KnowledgeIngestionJob.state.in_(("pending", "running")),
+        ).values(state="cancelled", extracted=None, lease_token=None, lease_until=None))
+        session.execute(delete(KnowledgeChunk).where(KnowledgeChunk.version_id.in_(version_ids)))
+        session.execute(update(KnowledgeVersion).where(versions).values(status="deleted", file_bytes=None))
+        document.deleted_at = datetime.now(UTC)
+        audit_change(session, reviewer, document, "knowledge_deleted", {"active_version": active_number}, {})
+        session.commit()
+        return RedirectResponse("/staff/knowledge", status_code=303)
+
+    version = session.scalar(select(KnowledgeVersion).where(versions, KnowledgeVersion.number == version_number))
+    if version is None:
+        raise HTTPException(status_code=404, detail="Document version not found.")
+    if action == "reindex":
+        if version.status not in ("ready", "active", "retired", "failed"):
+            raise HTTPException(status_code=409, detail="Re-index a processed version or upload a replacement.")
+        enqueue_version(
+            session, reviewer, document, (version.file_name, version.file_type, version.file_bytes),
+            access_scope=version.access_scope, department_id=version.department_id, reindex_of=version.number,
+        )
+    elif action == "activate":
+        if version.status not in ("ready", "retired") or version.embedding_model != MODEL_VERSION:
+            raise HTTPException(status_code=409, detail="Only a ready version with the current model can be activated.")
+        if version.access_scope == "public" and not confirmed:
+            raise HTTPException(status_code=422, detail="Confirm that this version is approved for public release.")
+        if active:
+            active.status = "retired"
+            session.flush()
+        version.status = "active"
+        audit_change(session, reviewer, document, "knowledge_activated", {"active_version": active_number}, {
+            "active_version": version.number, "public_approved": version.access_scope == "public",
+        })
+    else:
+        if active is None or active.id != version.id:
+            raise HTTPException(status_code=409, detail="Choose the active version to deactivate.")
+        active.status = "retired"
+        audit_change(session, reviewer, document, "knowledge_deactivated", {"active_version": active_number}, {})
+    session.commit()
+    return RedirectResponse(f"/staff/knowledge/{document_id}", status_code=303)

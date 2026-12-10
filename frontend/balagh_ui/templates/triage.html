@@ -18,9 +18,48 @@
         {{ review_fields(report.version, request.session.csrf_token) }}
         <button class="quiet-button" type="submit">Run triage</button>
       </form>
+      {% elif staff_can(reviewer, "request_reanalysis") and triage.job.state in ("sent", "failed") %}
+      <form action="/staff/reports/{{ report.id }}/triage/{{ triage.job.id }}/reanalyze" method="post">
+        {{ review_fields(report.version, request.session.csrf_token) }}
+        <button class="quiet-button" type="submit">Request re-analysis</button>
+      </form>
       {% endif %}
     </div>
   </div>
+
+  {% if triage.job and triage.job.payload.analysis_version %}
+  <p class="field-caption">Analysis version {{ triage.job.payload.analysis_version }}</p>
+  {% endif %}
+  {% if triage.previous_analyses %}
+  <details class="edit-suggestion">
+    <summary>Earlier analyses</summary>
+    <ul class="history">
+      {% for old_job, old_analysis, old_decision in triage.previous_analyses %}
+      <li>
+        <strong>Analysis version {{ old_job.payload.get('analysis_version', 1) }}</strong>
+        {% if old_analysis and old_analysis.policy_snapshot %} · Suggested {{ old_analysis.policy_snapshot.priority|capitalize }}{% endif %}
+        {% if old_decision %} · {{ {'triage_accepted': 'Applied', 'triage_edited': 'Edited by staff', 'triage_dismissed': 'Dismissed', 'triage_auto_approved': 'Earlier system approval'}.get(old_decision.action, 'Reviewed') }}
+        {% elif old_job.state == 'failed' %} · Analysis unavailable{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+
+  {% if triage.stages %}
+  <details class="edit-suggestion">
+    <summary>Analysis processing</summary>
+    <ul class="history">
+      {% for label, stage in triage.stages %}
+      <li>
+        <strong>{{ label }}</strong> · {{ 'Interrupted' if stage.state == 'running' and triage.job.state == 'failed' else stage.state|capitalize }}
+        <p>{{ stage.provider }}{% if stage.model %} · {{ stage.model }}{% endif %} · {{ stage.attempts }} {{ 'attempt' if stage.attempts == 1 else 'attempts' }}</p>
+        {% if stage.error %}<p>{{ stage.error }}</p>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
 
   {% if triage.analysis %}
   <dl class="recommendation-summary">
@@ -33,6 +72,10 @@
       <dd>{{ priority_tag(triage.policy.priority if triage.policy else none, "Manual review") }}</dd>
     </div>
   </dl>
+  {% if triage.critical_escalation %}<p class="review-note">Critical escalation · Review supporting evidence before confirming priority.</p>{% endif %}
+  {% if triage.category_advice %}
+  <p class="review-note">The confirmed description points to <strong>{{ triage.category_advice.name }}</strong>{% if triage.category_advice.department_id %} (mapped to {{ department_names[triage.category_advice.department_id] }}){% endif %}. Review the submitted category and routing before applying a suggestion.</p>
+  {% endif %}
   {% if triage.policy %}
   <div class="policy-note">
     <p><strong>{{ triage.policy.title }}</strong></p>
@@ -43,11 +86,12 @@
   <p class="review-note">{{ triage.analysis.review_reason }}</p>
   {% endif %}
 
-  {% if triage.analysis.observations %}
+  {% if triage.observation_groups %}
   <div class="observation-groups" aria-label="Evidence observations" role="group">
-    {% for source, observations in triage.analysis.observations|groupby("source") %}
+    {% for source_key, observations in triage.observation_groups.items() %}
+    {% set source, photo_position = source_key %}
     <div class="observation-source">
-      <h3 class="field-caption">{{ "Confirmed description" if source == "description" else "AI photo observation" }}</h3>
+      <h3 class="field-caption">{{ "Confirmed description" if source == "description" else "AI photo observation" }}{% if photo_position %} · Photo {{ photo_position }}{% endif %}</h3>
       <ul class="evidence-quotes">
         {% for quote, findings in observations|groupby("quote", case_sensitive=true) %}
         <li>
@@ -65,7 +109,10 @@
   </div>
   {% endif %}
 
-  {% if triage.current and not triage.decision %}
+  {% if triage.current and not triage.can_review %}
+  <p class="review-note">A Head or Administrator must review Critical priority.</p>
+  {% endif %}
+  {% if triage.current and triage.can_review %}
   {% set decision_url = "/staff/reports/" ~ report.id ~ "/triage/" ~ triage.analysis.job_id ~ "/decision" %}
   <div class="review-controls">
     <form class="triage-actions" action="{{ decision_url }}" method="post">
@@ -120,14 +167,18 @@
     <li>
       <a href="/staff/reports/{{ match.id }}" class="report-link">{{ match.reference }}</a>
       <p class="duplicate-reason">
-        {{ candidate.distance_meters }} m apart · {{ candidate.minutes_apart }} min apart · {{ "%.0f"|format(candidate.text_similarity * 100) }}% shared terms
+        {% if candidate.distance_meters is not none %}{{ candidate.distance_meters }} m apart
+        {% else %}Written location match ({{ "%.0f"|format(candidate.location_similarity * 100) }}% shared terms){% endif %}
+        · {{ candidate.minutes_apart }} min apart · {{ "%.0f"|format(candidate.text_similarity * 100) }}% shared terms
         {% if candidate.semantic_similarity is not none %} · Semantic similarity {{ "%.2f"|format(candidate.semantic_similarity) }}{% endif %}
       </p>
       <p class="duplicate-description" dir="auto">{{ match.description|truncate(180) }}</p>
-      {% if staff_can(reviewer, "decide_duplicate") %}
+      {% if staff_can(reviewer, "decide_duplicate") and (not report.pilot_workflow or reviewer.role in ("head", "admin")) %}
       <form class="triage-actions" action="/staff/reports/{{ report.id }}/triage/{{ triage.analysis.job_id }}/duplicates/{{ match.id }}" method="post">
         {{ review_fields(report.version, request.session.csrf_token) }}
-        <button name="outcome" value="linked" class="secondary-button" type="submit">Link as same incident</button>
+        {% if not report.pilot_workflow or report.status == "under_review" %}
+        <button name="outcome" value="linked" class="secondary-button" type="submit">{{ "Link and close duplicate" if report.pilot_workflow else "Link as same incident" }}</button>
+        {% endif %}
         <button name="outcome" value="dismissed" class="quiet-button" type="submit">Dismiss candidate</button>
       </form>
       {% endif %}

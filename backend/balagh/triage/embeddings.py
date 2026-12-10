@@ -15,10 +15,14 @@ class EmbeddingProvider(Protocol):
 
 class FastEmbedProvider:
     def __init__(self, *, download: bool = False) -> None:
+        self._model = self._load(download=True) if download else None
+
+    @staticmethod
+    def _load(*, download: bool = False):
         try:
             from fastembed import TextEmbedding
 
-            self._model = TextEmbedding(
+            return TextEmbedding(
                 EMBEDDING_MODEL, threads=1, cuda=False, local_files_only=not download
             )
         except Exception as error:
@@ -27,6 +31,8 @@ class FastEmbedProvider:
             ) from error
 
     def embed(self, texts: list[str]) -> list[Sequence[float]]:
+        if self._model is None:
+            self._model = self._load()
         try:
             return list(self._model.embed(texts, batch_size=16))
         except Exception as error:

@@ -3,18 +3,32 @@ from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from balagh.models import (
     CitizenAccount,
     Draft,
     Report,
+    ReportCategory,
     ReportEvent,
     ReportPhoto,
     TelegramJob,
     TriageAnalysis,
 )
+
+
+def test_knowledge_upgrade_preserves_pilot_settings(database_engine):
+    with database_engine.connect() as connection:
+        config = Config("alembic.ini")
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0021")
+        connection.execute(text("UPDATE report_categories SET review_hours = 27 WHERE code = 'roads'"))
+        connection.commit()
+        command.upgrade(config, "head")
+        assert connection.scalar(text("SELECT review_hours FROM report_categories WHERE code = 'roads'")) == 27
+        assert connection.scalar(text("SELECT count(*) FROM knowledge_ingestion_jobs")) == 0
+        assert connection.scalar(text("SELECT count(*) FROM knowledge_conversations")) == 0
 
 
 def test_upgrade_from_0005_keeps_reports_drafts_jobs_and_approval_history(database_engine):
@@ -95,7 +109,14 @@ def test_upgrade_from_0005_keeps_reports_drafts_jobs_and_approval_history(databa
         )
         assert report.provisional_department_id is None and report.closed_at is not None
         assert report.assignee_id is None
-        assert session.get_one(ReportPhoto, report_id).jpeg_bytes == b"legacy synthetic bytes"
+        assert not report.pilot_workflow and report.citizen_id == 123
+        assert report.input_method is None
+        category = session.scalars(
+            select(ReportCategory).where(ReportCategory.code == "water")
+        ).one()
+        assert category.active and category.department_id == department_id
+        assert (category.review_hours, category.resolution_hours) == (48, 168)
+        assert session.get_one(ReportPhoto, (report_id, 1)).jpeg_bytes == b"legacy synthetic bytes"
         draft = session.get_one(Draft, active_id)
         assert (draft.state, draft.version) == ("description", 2)
         assert draft.expires_at > datetime.now(UTC)

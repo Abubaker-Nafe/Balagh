@@ -2,10 +2,10 @@
 {% block title %}Report queue · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading queue-heading">
-  <h1>{{ "Assigned reports" if reviewer.role == "employee" else "Department queue" if scoped_queue else "Report queue" }}</h1>
+  <h1>{{ "Awaiting verification" if verification else "Waiting for information" if waiting else "Assigned reports" if reviewer.role == "employee" else "Department queue" if scoped_queue else "Report queue" }}</h1>
   <dl class="queue-metrics" aria-label="Reports in this view">
     <div class="metric">
-      <dt>Active reports</dt>
+      <dt>{{ "Resolved reports" if verification else "Waiting reports" if waiting else "Active reports" }}</dt>
       <dd>{{ reports|length }}</dd>
     </div>
     {% if reviewer.role != "employee" %}
@@ -21,11 +21,19 @@
   </dl>
 </header>
 
+{% if has_waiting or can_verify %}
+<nav class="category-filter" aria-label="Queue views">
+  <a href="/staff"{% if not queue_view %} aria-current="page"{% endif %}>Active reports</a>
+  {% if has_waiting %}<a href="/staff?waiting=true"{% if waiting %} aria-current="page"{% endif %}>Waiting for information</a>{% endif %}
+  {% if can_verify %}<a href="/staff?verification=true"{% if verification %} aria-current="page"{% endif %}>Awaiting verification</a>{% endif %}
+</nav>
+{% endif %}
+
 {% if not scoped_queue %}
 <nav class="category-filter" aria-label="Filter report categories">
-  <a href="/staff"{% if category is none %} aria-current="page"{% endif %}>All reports</a>
-  {% for code in categories %}
-  <a href="/staff?category={{ code }}"{% if category == code %} aria-current="page"{% endif %}>{{ code|capitalize }}</a>
+  <a href="/staff{{ '?' ~ queue_view if queue_view else '' }}"{% if category is none %} aria-current="page"{% endif %}>All reports</a>
+  {% for code, name in categories.items() %}
+  <a href="/staff?category={{ code }}{{ '&' ~ queue_view if queue_view else '' }}"{% if category == code %} aria-current="page"{% endif %}>{{ name }}</a>
   {% endfor %}
 </nav>
 {% endif %}
@@ -36,8 +44,14 @@
     <header class="category-header category-{{ card.code }}">
       <h2 id="{{ card.code }}-heading">{{ card.title }}</h2>
       <div class="category-counts">
+        {% if verification %}
+        <span class="open-count">{{ card.open_count }} resolved</span>
+        {% elif waiting %}
+        <span class="open-count">{{ card.open_count }} waiting</span>
+        {% else %}
         <span class="open-count">{{ card.open_count }} open</span>
         <span class="progress-count">{{ card.in_progress_count }} in progress</span>
+        {% endif %}
       </div>
     </header>
     {% if card.reports %}
@@ -50,6 +64,12 @@
             <time datetime="{{ report.created_at.isoformat() }}">{{ report.created_at.strftime("%d %b, %H:%M %Z") }}</time>
           </div>
           {{ report_status_tag(report.status) }}
+          {% if report.id in critical_reports %}
+          <span class="priority-tag priority-critical">{{ "Critical escalation" if report.priority == "critical" else "Critical review needed" }}</span>
+          {% endif %}
+          {% if reviewer.role in ("head", "admin") and report.operational_due_at and now > report.operational_due_at %}
+          <span class="status-chip report-status-closed">Overdue</span>
+          {% endif %}
         </div>
         <p class="report-summary" dir="auto">{{ report.description|truncate(150) }}</p>
         <dl class="queue-report-fields">
@@ -66,7 +86,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="queue-empty">No active reports in this view.</p>
+    <p class="queue-empty">{{ "No reports awaiting verification." if verification else "No reports waiting for information." if waiting else "No active reports in this view." }}</p>
     {% endif %}
   </section>
   {% endfor %}

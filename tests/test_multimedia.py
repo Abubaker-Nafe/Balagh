@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from balagh.config import Settings
 from balagh.jobs import JobError
-from balagh.media import GroqMediaProvider, MediaProcessor
+from balagh.media import GroqMediaProvider, MediaProcessor, validated_photo
 from balagh.models import (
     Department,
     Draft,
@@ -34,6 +34,18 @@ TRANSCRIPT = "في مي بتتسرّب عند مدخل الشارع"
 CORRECTED = "في مي بتتسرّب من الأنبوب عند مدخل الشارع"
 OBSERVATION = "تظهر بقعة مياه على سطح الطريق."
 OGG = b"OggS fixture audio"
+
+
+@pytest.mark.parametrize("image_format", ["PNG", "WEBP"])
+def test_pilot_photo_allowlist_and_byte_limit(image_format):
+    buffer = BytesIO()
+    Image.new("RGB", (20, 20), "teal").save(buffer, image_format)
+    data = buffer.getvalue()
+    assert validated_photo(data, max_bytes=1024, pilot=True).startswith(b"\xff\xd8")
+    with pytest.raises(JobError, match="too large"):
+        validated_photo(data, max_bytes=len(data) - 1, pilot=True)
+    with pytest.raises(JobError, match="JPEG"):
+        validated_photo(data, max_bytes=1024, pilot=False)
 
 
 class FixtureMedia(FakeTelegram):
@@ -115,8 +127,9 @@ def test_voice_is_durable_and_corrected_text_requires_final_confirmation(
     with sessions() as session:
         report = session.scalars(select(Report)).one()
         assert report.description == CORRECTED
+        assert report.input_method == "voice"
         assert (report.latitude, report.longitude) == tuple(PIN.values())
-        assert session.get(ReportPhoto, report.id).observation == OBSERVATION
+        assert session.get(ReportPhoto, (report.id, 1)).observation == OBSERVATION
         draft = session.get(Draft, report.draft_id)
         assert draft.voice_file_id is None and draft.transcript is None
 
@@ -306,7 +319,7 @@ def test_failed_photo_job_leaves_manual_routing_available(
     with sessions() as session:
         report = session.scalars(select(Report)).one()
         path = f"/staff/reports/{report.id}"
-        photo = session.get(ReportPhoto, report.id)
+        photo = session.get(ReportPhoto, (report.id, 1))
         assert photo.observation is None
         assert (photo.jpeg_bytes is not None) is valid_jpeg
         roads = session.scalar(select(Department.id).where(Department.code == "roads"))
