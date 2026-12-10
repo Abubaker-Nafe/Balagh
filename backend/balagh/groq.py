@@ -37,7 +37,7 @@ class GroqClient:
         except ValueError:
             body = None
         if not isinstance(body, dict):
-            raise JobError("Groq returned an invalid response", retryable=False)
+            raise JobError("Groq returned an invalid response")
         return body
 
     def complete(self, payload: dict) -> str | None:

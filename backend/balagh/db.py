@@ -1,7 +1,7 @@
 from sqlalchemy import Engine, create_engine, event, make_url, select
 from sqlalchemy.orm import Session
 
-from balagh.models import Department
+from balagh.models import ReportCategory
 
 
 def open_database(database_url: str, database_schema: str | None = None) -> Engine:
@@ -34,10 +34,25 @@ def set_private_search_path(connection, _record) -> None:
 
 
 def department_for_category(
-    session: Session, municipality_id: str, category: str | None
+    session: Session, municipality_id: str, category: str | None, *, lock: bool = False,
 ) -> int | None:
-    return session.scalar(
-        select(Department.id).where(
-            Department.municipality_id == municipality_id, Department.code == category
-        )
+    entry = find_category(session, municipality_id, category, lock=lock)
+    return entry.department_id if entry else None
+
+
+def find_category(
+    session: Session, municipality_id: str, code: str | None, *, lock: bool = False,
+) -> ReportCategory | None:
+    query = select(ReportCategory).where(
+        ReportCategory.municipality_id == municipality_id, ReportCategory.code == code,
     )
+    return session.scalar(query.with_for_update(read=True) if lock else query)
+
+
+def municipal_categories(
+    session: Session, municipality_id: str, *, active_only: bool = False
+) -> list[ReportCategory]:
+    query = select(ReportCategory).where(ReportCategory.municipality_id == municipality_id)
+    if active_only:
+        query = query.where(ReportCategory.active.is_(True))
+    return list(session.scalars(query.order_by(ReportCategory.id)))

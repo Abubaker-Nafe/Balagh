@@ -2,6 +2,7 @@
 
 import argparse
 import os
+from datetime import timedelta
 from itertools import count
 from secrets import token_urlsafe
 
@@ -33,6 +34,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed-only", action="store_true")
     parser.add_argument("--port", type=int, default=8009)
+    parser.add_argument("--pilot", action="store_true", help="Seed reports in the pilot workflow.")
     parser.add_argument(
         "--role", choices=("reviewer", "employee", "head", "admin"), default="reviewer"
     )
@@ -54,6 +56,7 @@ def main() -> None:
         database_schema=None,
         staff_session_secret=token_urlsafe(32),
         staff_secure_cookie=False,
+        app_base_url="",
         demo_reviewer_username=configured["DEMO_REVIEWER_USERNAME"],
         demo_reviewer_password=configured["DEMO_REVIEWER_PASSWORD"],
         telegram_bot_token="",
@@ -61,6 +64,7 @@ def main() -> None:
         telegram_test_chat_ids=str(CHAT_ID),
         groq_api_key="",
         duplicate_embeddings_enabled=False,
+        pilot_workflow_enabled=args.pilot,
     )
     engine = open_database(settings.database_url)
     try:
@@ -89,6 +93,7 @@ def main() -> None:
                 case.description,
                 photo=True,
                 category=case.submitted_category,
+                pilot=args.pilot,
             )
             finish_photo(chat.sessions, report_id, case.photo_observation)
             run_worker(
@@ -100,6 +105,21 @@ def main() -> None:
             print(
                 f"{label} ({case_id})  {base_url}/staff/reports/{report_id}"
             )
+        if args.pilot:
+            for label, location in (
+                ("Usable written location", "Cedar Street, next to Cedar School"),
+                ("Unclear location", "Cedar Street"),
+            ):
+                chat.enter_category("roads")
+                chat.post(chat.message(text="Synthetic damaged curb by the crossing"))
+                chat.finish_photo_step_if_present()
+                chat.post(chat.message(text=location))
+                if label == "Unclear location":
+                    chat.post(chat.message(text="Not sure"))
+                chat.post(chat.callback(chat.button("confirm")))
+                with chat.sessions() as session:
+                    report_id = session.scalar(select(Report.id).order_by(Report.id.desc()).limit(1))
+                print(f"{label}  {base_url}/staff/reports/{report_id}")
         with chat.sessions.begin() as session:
             account = session.scalar(select(StaffUser))
             account.role = args.role
@@ -111,6 +131,11 @@ def main() -> None:
                 report = session.scalars(select(Report).order_by(Report.id)).first()
                 report.department_id = account.department_id
                 report.assignee_id = account.id
+                if args.pilot:
+                    report.status = "accepted"
+                    report.resolution_due_at = report.created_at + timedelta(
+                        hours=report.resolution_target_hours
+                    )
             if args.role == "admin":
                 session.add(
                     TelegramJob(

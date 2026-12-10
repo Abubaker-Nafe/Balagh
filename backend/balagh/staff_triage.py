@@ -1,8 +1,9 @@
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -14,9 +15,13 @@ from balagh.models import (
     PolicyRule,
     Report,
     ReportEvent,
+    ReportRelationship,
     StaffUser,
+    TelegramJob,
     TriageAnalysis,
 )
+from balagh.permissions import staff_can
+from balagh.report_workflow import REVIEWERS, record_transition
 from balagh.staff import (
     DatabaseSession,
     Reviewer,
@@ -88,6 +93,56 @@ def run_analysis(
     return back_to_report(request, report_id)
 
 
+@router.post("/{report_id}/triage/{job_id}/reanalyze")
+def request_reanalysis(
+    request: Request,
+    session: DatabaseSession,
+    reviewer: Reviewer,
+    report_id: int,
+    job_id: int,
+    version: VersionForm,
+    csrf_token: CsrfForm,
+):
+    require_action(reviewer, "request_reanalysis")
+    report = review_report(request, session, reviewer, report_id, version, csrf_token)
+    latest = latest_triage_job(session, report.id)
+    if latest is None or latest.id != job_id or latest.state not in ("sent", "failed"):
+        raise HTTPException(
+            status_code=409,
+            detail="Wait for the current analysis or refresh the report.",
+        )
+    analysis_version = (
+        session.scalar(
+            select(func.count())
+            .select_from(TelegramJob)
+            .where(
+                TelegramJob.report_id == report.id,
+                TelegramJob.kind == "triage",
+            )
+        )
+        + 1
+    )
+    queue_triage(
+        session,
+        report.id,
+        payload={
+            "analysis_version": analysis_version,
+            "previous_job_id": latest.id,
+            "requested_by": reviewer.id,
+        },
+    )
+    session.add(
+        ReportEvent(
+            report_id=report.id,
+            actor_id=reviewer.id,
+            action="triage_reanalysis_requested",
+            reason=f"Requested analysis version {analysis_version}.",
+        )
+    )
+    session.commit()
+    return back_to_report(request, report.id)
+
+
 @router.post("/{report_id}/triage/{analysis_id}/decision")
 def decide_suggestion(
     request: Request,
@@ -119,6 +174,19 @@ def decide_suggestion(
             detail="This suggestion was reviewed or has expired. Refresh the report.",
         )
 
+    if (
+        report.pilot_workflow
+        and not staff_can(reviewer, "confirm_critical")
+        and (
+            (policy is not None and policy.priority == "critical")
+            or (decision == "edit" and priority == "critical")
+        )
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="A Head or Administrator must review Critical priority.",
+        )
+
     new_department = report.department_id
     new_priority = report.priority
     if decision == "accept":
@@ -133,7 +201,9 @@ def decide_suggestion(
     elif decision == "edit":
         require_action(reviewer, "route")
         if department_id is None and not priority:
-            raise HTTPException(status_code=422, detail="Choose a department or priority.")
+            raise HTTPException(
+                status_code=422, detail="Choose a department or priority."
+            )
         if department_id is not None:
             new_department = scoped_department(session, reviewer, department_id).id
         if priority:
@@ -144,6 +214,10 @@ def decide_suggestion(
     route_changed = report.department_id != new_department
     if route_changed:
         require_action(reviewer, "route")
+        if report.pilot_workflow and report.status not in ("submitted", "under_review"):
+            raise HTTPException(
+                status_code=409, detail="Routing changes require a report under review."
+            )
         if reviewer.role == "head" and new_department != reviewer.department_id:
             raise HTTPException(status_code=403, detail="Choose your own department.")
     action = {
@@ -189,11 +263,50 @@ def decide_duplicate(
 ):
     require_action(reviewer, "decide_duplicate")
     report = review_report(request, session, reviewer, report_id, version, csrf_token)
-    current_analysis(session, report, analysis_id)
+    if report.pilot_workflow and reviewer.role not in REVIEWERS:
+        raise HTTPException(
+            status_code=403, detail="Only a Head or Admin can review pilot duplicates."
+        )
+    analysis = current_analysis(session, report, analysis_id)
     candidate = session.get(DuplicateCandidate, (analysis_id, matched_id))
     if candidate is None:
         raise HTTPException(status_code=404, detail="Duplicate candidate not found.")
     match = scoped_report(session, reviewer, matched_id)
+    closes_duplicate = report.pilot_workflow and outcome == "linked"
+    if report.pilot_workflow and analysis.report_version != report.version:
+        raise HTTPException(
+            status_code=409, detail="This duplicate analysis is out of date."
+        )
+    if closes_duplicate:
+        if report.status != "under_review":
+            raise HTTPException(
+                status_code=409, detail="Start review before closing a duplicate."
+            )
+        if (match.created_at, match.id) >= (report.created_at, report.id):
+            raise HTTPException(
+                status_code=409, detail="Choose an earlier primary report."
+            )
+        # Lock the earlier report second so concurrent confirmations cannot form a cycle.
+        session.refresh(match, with_for_update=True)
+        match = scoped_report(session, reviewer, matched_id)
+        if (
+            match.status == "rejected"
+            or session.get(ReportRelationship, match.id) is not None
+        ):
+            raise HTTPException(
+                status_code=409, detail="The earlier report cannot be the primary."
+            )
+        if (
+            session.scalar(
+                select(ReportRelationship.secondary_report_id)
+                .where(ReportRelationship.primary_report_id == report.id)
+                .limit(1)
+            )
+            is not None
+        ):
+            raise HTTPException(
+                status_code=409, detail="This report is already a primary report."
+            )
     if separate_after_resolution(match, report):
         raise HTTPException(
             status_code=409,
@@ -216,6 +329,25 @@ def decide_duplicate(
         raise HTTPException(
             status_code=409,
             detail="This duplicate candidate has already been reviewed.",
+        )
+    if closes_duplicate:
+        session.add(
+            ReportRelationship(
+                secondary_report_id=report.id,
+                primary_report_id=match.id,
+                analysis_id=analysis_id,
+                actor_id=reviewer.id,
+            )
+        )
+        record_transition(
+            session,
+            report,
+            "closed",
+            datetime.now(UTC),
+            actor_id=reviewer.id,
+            action="duplicate_confirmed",
+            reason="Confirmed as a duplicate of an existing report.",
+            closure_type="duplicate_linked",
         )
     session.commit()
     return back_to_report(request, report_id)

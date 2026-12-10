@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Knowledge Base · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Knowledge Base</h1></header>
+<div class="category-grid">
+  <section class="panel detail-panel">
+    <h2>Upload document</h2>
+    <form method="post" action="/staff/knowledge" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+      <div class="form-field"><label>Title <input name="title" maxlength="160" required></label></div>
+      <div class="form-field">
+        <label>Department
+          <select name="department_id">
+            <option value="0">Municipality-wide</option>
+            {% for department in departments %}<option value="{{ department.id }}">{{ department.name }}</option>{% endfor %}
+          </select>
+        </label>
+      </div>
+      <div class="form-field">
+        <label>Access
+          <select name="access_scope"><option value="internal">Internal</option><option value="public">Public after approval</option></select>
+        </label>
+      </div>
+      <div class="form-field"><label>File (PDF, text or Markdown, up to 5 MiB) <input type="file" name="file" accept=".pdf,.txt,.md" required></label></div>
+      <button class="primary-button" type="submit">Upload draft</button>
+    </form>
+  </section>
+  <section class="panel detail-panel">
+    <h2>Documents</h2>
+    {% if documents %}
+    <ul>
+      {% for document, department, active, scope in documents %}
+      <li><a href="/staff/knowledge/{{ document.id }}" dir="auto">{{ document.title }}</a>{% if active %} · {{ scope|capitalize }} · {{ department or "Municipality-wide" }} · Active v{{ active }}{% else %} · Inactive{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<p>No documents uploaded.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

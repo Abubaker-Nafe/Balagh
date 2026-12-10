@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Workload · Balagh{% endblock %}
+{% macro hours(value) -%}
+{{ "%.1f h"|format(value) if value is not none else "No measured time" }}
+{%- endmacro %}
+{% block content %}
+<header class="page-heading">
+  <h1>{{ "Municipal workload" if reviewer.role == "admin" else "Department workload" }}</h1>
+</header>
+<form method="get" action="/staff/workload" class="panel history-filters" aria-label="Filter workload by submission date">
+  <div class="history-filter-fields">
+    <div class="form-field">
+      <label for="date-from">Submitted from (UTC)</label>
+      <input type="date" id="date-from" name="date_from" value="{{ date_from }}" required>
+    </div>
+    <div class="form-field">
+      <label for="date-to">Submitted through (UTC)</label>
+      <input type="date" id="date-to" name="date_to" value="{{ date_to }}" required>
+    </div>
+    <div class="form-field">
+      <label for="filter-category">Category</label>
+      <select id="filter-category" name="category">
+        <option value="">All categories</option>
+        {% for category in categories %}
+        <option value="{{ category.code }}"{% if category.code == filters.category %} selected{% endif %}>{{ category.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="form-field">
+      <label for="filter-status">Status</label>
+      <select id="filter-status" name="status">
+        <option value="">All statuses</option>
+        {% for status, label in report_status_labels.items() %}
+        <option value="{{ status }}"{% if status == filters.status %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if reviewer.role == "admin" %}
+    <div class="form-field">
+      <label for="filter-department">Department</label>
+      <select id="filter-department" name="department_id">
+        <option value="0">All departments</option>
+        {% for department in departments %}
+        <option value="{{ department.id }}"{% if department.id == filters.department_id %} selected{% endif %}>{{ department.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+  </div>
+  <button class="primary-button" type="submit">Apply filters</button>
+</form>
+<nav class="report-nav" aria-label="Reporting periods and exports">
+  <a href="/staff/workload?{{ week }}">This week</a>
+  <a href="/staff/workload?{{ month }}">This month</a>
+  <a href="/staff/workload.csv?{{ query }}">Download reports CSV</a>
+  <a href="/staff/workload.pdf?{{ query }}">Download management PDF</a>
+</nav>
+<dl class="report-overview panel" aria-label="Response time and operational targets">
+  <div>
+    <dt>Reports submitted</dt><dd>{{ metrics.total }}</dd>
+    <dd class="field-caption">{{ metrics.overdue }} currently overdue</dd>
+  </div>
+  <div>
+    <dt>Time to first review decision</dt>
+    {% if metrics.review_count %}<dd>{{ hours(metrics.review_average) }} average</dd>
+    <dd class="field-caption">{{ hours(metrics.review_median) }} median · {{ metrics.review_count }} measured</dd>
+    {% else %}<dd class="field-caption">No completed reviews in this view</dd>{% endif %}
+  </div>
+  <div>
+    <dt>Time to verified resolution</dt>
+    {% if metrics.resolution_count %}<dd>{{ hours(metrics.resolution_average) }} average</dd>
+    <dd class="field-caption">{{ hours(metrics.resolution_median) }} median · {{ metrics.resolution_count }} measured</dd>
+    {% else %}<dd class="field-caption">No verified resolutions in this view</dd>{% endif %}
+  </div>
+  <div>
+    <dt>Completed within target</dt>
+    <dd class="field-caption">Review · {{ compliance(metrics.review_met, metrics.review_targets) }}</dd>
+    <dd class="field-caption">Resolution · {{ compliance(metrics.resolution_met, metrics.resolution_targets) }}</dd>
+  </div>
+</dl>
+<p class="field-caption">The review measure excludes time waiting for the citizen. Target rates include completed milestones with a recorded deadline.</p>
+<section class="panel detail-panel" aria-label="Workload by department and employee">
+  <h2>Current workload</h2>
+  {% if rows %}
+  <div class="workload-table">
+    <table>
+      <thead><tr><th scope="col">Department</th><th scope="col">Assigned to</th><th scope="col">Active</th><th scope="col">Waiting for information</th><th scope="col">Overdue</th></tr></thead>
+      <tbody>
+        {% for row in rows %}
+        <tr><td>{{ row.department or 'Unassigned department' }}</td><td>{{ row.employee or 'Unassigned employee' }}</td><td>{{ row.active }}</td><td>{{ row.waiting }}</td><td>{{ row.overdue }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No current reports were submitted in this date range.</p>
+  {% endif %}
+</section>
+{% if volume %}
+<section class="panel detail-panel">
+  <h2>Reports by department, category and status</h2>
+  <div class="workload-table">
+    <table>
+      <thead><tr><th scope="col">Department</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Reports</th></tr></thead>
+      <tbody>
+        {% for row in volume %}
+        <tr><td>{{ row.department }}</td><td>{{ row.category }}</td><td>{{ report_status_labels[row.status] }}</td><td>{{ row.total }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

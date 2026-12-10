@@ -12,6 +12,12 @@ def staff_can(staff: StaffUser, action: str) -> bool:
         return staff.role in ("head", "admin", "reviewer")
     if action == "assign":
         return staff.role in ("head", "admin")
+    if action in ("verify_resolution", "confirm_critical", "request_reanalysis", "view_workload"):
+        return staff.role in ("head", "admin")
+    if action == "internal_note":
+        return staff.role in STAFF_ROLES
+    if action == "search_knowledge":
+        return staff.role in STAFF_ROLES
     return False
 
 

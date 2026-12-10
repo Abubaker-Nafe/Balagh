@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}Search policies · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Search municipal policies</h1></header>
+<section class="panel detail-panel">
+  <form method="post" action="/staff/knowledge/search">
+    <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+    <div class="form-field"><label>Question <input name="question" dir="auto" value="{{ question or '' }}" maxlength="600" required></label></div>
+    <button class="primary-button" type="submit">Search</button>
+  </form>
+</section>
+{% if question %}
+<section class="panel detail-panel" aria-live="polite">
+  {% if answer %}
+  <h2>Verified excerpt</h2>
+  <blockquote dir="auto">{{ answer[0] }}</blockquote>
+  <a href="/staff/knowledge/sources/{{ answer[1].chunk_id }}" dir="auto">{{ answer[1].reference }}</a>
+  {% else %}
+  <p>No verified source supports an answer to this question.</p>
+  {% endif %}
+  {% if sources %}
+  <h2>Matching sources</h2>
+  <ul>{% for source in sources %}<li><a href="/staff/knowledge/sources/{{ source.chunk_id }}" dir="auto">{{ source.reference }}</a></li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

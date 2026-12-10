@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Review extracted text · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <a href="/staff/knowledge/{{ document.id }}">← Document versions</a>
+  <h1 dir="auto">{{ document.title }}</h1>
+  <p>Version {{ version_number }} · Extracted text</p>
+</header>
+<section class="panel detail-panel">
+  {% for chunk in chunks %}
+  <article>
+    <h2 dir="auto">{{ chunk.section }}</h2>
+    <p class="report-description" dir="auto">{{ chunk.content }}</p>
+  </article>
+  {% endfor %}
+  {% if offset %}<a href="?offset={{ [0, offset - 20]|max }}">Previous sections</a>{% endif %}
+  {% if more %}<a href="?offset={{ offset + 20 }}">More sections</a>{% endif %}
+</section>
+{% endblock %}

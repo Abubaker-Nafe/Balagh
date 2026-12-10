@@ -20,7 +20,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Balagh{% endblock %}</title>
-  <link rel="stylesheet" href="/static/staff.css?v=6">
+  <link rel="stylesheet" href="/static/staff.css?v=7">
 </head>
 <body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
   {% if reviewer %}
@@ -37,9 +37,19 @@
           <span class="history-icon" aria-hidden="true"></span>
           History
         </a>
+        {% if staff_can(reviewer, "view_workload") %}
+        <a href="/staff/workload"{% if request.url.path == '/staff/workload' %} aria-current="page"{% endif %}>Workload</a>
+        {% endif %}
+        {% if request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge") %}
+        <a href="/staff/knowledge/search"{% if request.url.path == '/staff/knowledge/search' %} aria-current="page"{% endif %}>Search policies</a>
+        {% endif %}
         {% if staff_can(reviewer, "administer") %}
         <a href="/staff/notifications"{% if request.url.path == '/staff/notifications' %} aria-current="page"{% endif %}>Notifications</a>
-        <a href="/staff/accounts">Staff accounts</a>
+        <a href="/staff/accounts"{% if request.url.path == '/staff/accounts' %} aria-current="page"{% endif %}>Staff accounts</a>
+        <a href="/staff/categories"{% if request.url.path == '/staff/categories' %} aria-current="page"{% endif %}>Categories</a>
+        {% if request.app.state.knowledge_base_enabled %}
+        <a href="/staff/knowledge"{% if request.url.path == '/staff/knowledge' %} aria-current="page"{% endif %}>Knowledge Base</a>
+        {% endif %}
         {% if reviewer.municipality_id == "demo" %}<a href="/staff/citizens">Citizen access</a>{% endif %}
         {% endif %}
       </nav>
@@ -47,6 +57,7 @@
         <span class="account-initial" aria-hidden="true">{{ reviewer.username[:1]|upper }}</span>
         <div class="account-details">
           <strong>{{ reviewer.username }}</strong>
+          <small>{{ {'admin': 'Administrator', 'reviewer': 'Demo reviewer'}.get(reviewer.role, reviewer.role|capitalize) }}</small>
         </div>
         <form action="/staff/logout" method="post">
           <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">

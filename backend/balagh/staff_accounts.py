@@ -3,18 +3,23 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from balagh.db import municipal_categories
 from balagh.intake import lock_chat
 from balagh.models import (
     DEMO_MUNICIPALITY,
     CitizenAccount,
+    CitizenWebSession,
     Department,
     MunicipalAudit,
     Municipality,
+    ReportCategory,
     StaffSession,
     StaffUser,
+    WebsiteLoginToken,
 )
 from balagh.permissions import STAFF_ROLES
 from balagh.staff import (
@@ -30,6 +35,19 @@ from balagh.staff import (
 
 router = APIRouter(prefix="/staff")
 StaffRole = Literal["employee", "head", "admin"]
+
+
+class CategoryForm(BaseModel):
+    csrf_token: str
+    category_id: int = Field(default=0, ge=0)
+    code: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,19}$")
+    name: str = Field(min_length=1, max_length=100)
+    arabic_name: str = Field(min_length=1, max_length=60)
+    active: bool = False
+    department_id: int = Field(ge=0)
+    review_hours: int = Field(ge=1, le=8760)
+    resolution_hours: int = Field(ge=1, le=8760)
+    resolution_evidence_required: bool = False
 
 
 def admin_change(
@@ -137,6 +155,79 @@ def rename_department(
         department.name = name
     session.commit()
     return RedirectResponse("/staff/departments", status_code=303)
+
+
+@router.get("/categories")
+def categories(request: Request, session: DatabaseSession, reviewer: PageReviewer):
+    require_action(reviewer, "administer")
+    departments = session.scalars(
+        select(Department)
+        .where(Department.municipality_id == reviewer.municipality_id)
+        .order_by(Department.name)
+    ).all()
+    return templates.TemplateResponse(
+        request,
+        "categories.html",
+        {
+            "reviewer": reviewer,
+            "categories": municipal_categories(session, reviewer.municipality_id),
+            "departments": departments,
+        },
+    )
+
+
+@router.post("/categories")
+def save_category(
+    request: Request, session: DatabaseSession, reviewer: Reviewer,
+    form: Annotated[CategoryForm, Form()],
+):
+    admin_change(request, session, reviewer, form.csrf_token)
+    name, arabic_name = form.name.strip(), form.arabic_name.strip()
+    if not name or not arabic_name or "\x00" in name + arabic_name:
+        raise HTTPException(status_code=422, detail="Enter both category names.")
+    if form.department_id:
+        scoped_department(session, reviewer, form.department_id)
+    after = {
+        "code": form.code,
+        "name": name,
+        "arabic_name": arabic_name,
+        "active": form.active,
+        "department_id": form.department_id or None,
+        "review_hours": form.review_hours,
+        "resolution_hours": form.resolution_hours,
+        "resolution_evidence_required": form.resolution_evidence_required,
+    }
+    if form.category_id:
+        category = session.get(ReportCategory, form.category_id)
+        if category is None or category.municipality_id != reviewer.municipality_id:
+            raise HTTPException(status_code=404, detail="Category not found.")
+        if category.code != form.code:
+            raise HTTPException(status_code=422, detail="The category code is permanent.")
+        before = {field: getattr(category, field) for field in after}
+        for field, value in after.items():
+            setattr(category, field, value)
+        category_id = category.id
+    else:
+        before = {}
+        category_id = session.scalar(
+            insert(ReportCategory)
+            .values(municipality_id=reviewer.municipality_id, **after)
+            .on_conflict_do_nothing(index_elements=["municipality_id", "code"])
+            .returning(ReportCategory.id)
+        )
+        if category_id is None:
+            raise HTTPException(status_code=409, detail="That category code already exists.")
+    if before != after:
+        session.add(MunicipalAudit(
+            municipality_id=reviewer.municipality_id,
+            actor_id=reviewer.id,
+            action="category_updated" if before else "category_created",
+            subject_id=category_id,
+            before=before,
+            after=after,
+        ))
+    session.commit()
+    return RedirectResponse("/staff/categories", status_code=303)
 
 
 @router.get("/accounts")
@@ -286,7 +377,7 @@ def change_citizen_access(
     if reviewer.municipality_id != DEMO_MUNICIPALITY or citizen is None:
         raise HTTPException(status_code=404, detail="Citizen account not found.")
     lock_chat(session, user_id)
-    session.refresh(citizen)
+    session.refresh(citizen, with_for_update=True)
     if citizen.blocked != blocked:
         session.add(
             MunicipalAudit(
@@ -299,5 +390,17 @@ def change_citizen_access(
             )
         )
         citizen.blocked = blocked
+        if blocked:
+            now = datetime.now(UTC)
+            session.execute(
+                update(CitizenWebSession).where(
+                    CitizenWebSession.citizen_id == user_id, CitizenWebSession.revoked_at.is_(None)
+                ).values(revoked_at=now)
+            )
+            session.execute(
+                update(WebsiteLoginToken).where(
+                    WebsiteLoginToken.citizen_id == user_id, WebsiteLoginToken.used_at.is_(None)
+                ).values(used_at=now)
+            )
     session.commit()
     return RedirectResponse("/staff/citizens", status_code=303)

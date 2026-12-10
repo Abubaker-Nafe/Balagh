@@ -6,32 +6,41 @@ from urllib.parse import urlencode
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
+from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
-from balagh.intake import CATEGORIES
+from balagh.db import find_category, municipal_categories
 from balagh.models import (
     DEMO_MUNICIPALITY,
+    DEMO_STATUS_LABELS,
     PRIORITIES,
     REPORT_STATUS_LABELS,
     Department,
     Report,
     ReportEvent,
     ReportPhoto,
+    ResolutionPhoto,
     StaffSession,
     StaffUser,
     TelegramJob,
 )
 from balagh.permissions import report_scope, staff_can
-from balagh.triage.presentation import triage_context
+from balagh.report_workflow import (
+    pending_information,
+    pending_reopen_request,
+    transition_options,
+)
+from balagh.staff_media import private_jpeg, require_media_signature, signed_media_path
+from balagh.triage.presentation import critical_escalation_ids, triage_context
 from balagh_ui import TEMPLATES_DIR
 
 router = APIRouter(prefix="/staff")
 templates = Jinja2Templates(directory=TEMPLATES_DIR)
 templates.env.globals["report_status_labels"] = REPORT_STATUS_LABELS
+templates.env.globals["demo_status_labels"] = DEMO_STATUS_LABELS
 templates.env.globals["staff_can"] = staff_can
 password_hasher = PasswordHasher()
 STAFF_SESSION_LIFETIME = timedelta(hours=8)
@@ -96,9 +105,13 @@ def get_page_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
             raise
 
     destination = request.url.path
-    category = request.query_params.get("category")
-    if destination == request.url_for("staff_queue").path and category in CATEGORIES:
-        destination += f"?category={category}"
+    if destination == request.url_for("staff_queue").path:
+        query = urlencode({
+            key: value for key, value in request.query_params.items()
+            if key in ("category", "waiting", "verification") and value
+        })
+        if query:
+            destination += f"?{query}"
     elif destination == request.url_for("staff_history").path:
         filters = urlencode(
             [
@@ -244,15 +257,30 @@ def staff_queue(
     session: DatabaseSession,
     reviewer: PageReviewer,
     category: str | None = None,
+    waiting: bool = False,
+    verification: bool = False,
 ):
+    can_verify = staff_can(reviewer, "verify_resolution")
+    if verification:
+        require_action(reviewer, "verify_resolution")
+    if waiting and verification:
+        raise HTTPException(status_code=422, detail="Choose one queue view.")
     scoped_queue = reviewer.role in ("head", "employee")
+    catalog = municipal_categories(session, reviewer.municipality_id)
+    names = {entry.code: entry.name for entry in catalog}
     if scoped_queue:
         category = None
-    if category is not None and category not in CATEGORIES:
+    if category is not None and category not in names:
         raise HTTPException(status_code=422, detail="Choose a report category.")
+    if verification:
+        status_filter = Report.status == "resolved"
+    elif waiting:
+        status_filter = Report.status == "needs_information"
+    else:
+        status_filter = Report.status.not_in(("closed", "rejected", "needs_information"))
     query = (
         report_listing(reviewer)
-        .where(Report.status != "closed")
+        .where(status_filter)
         .order_by(
             Report.department_id.is_not(None),
             Report.created_at.desc(),
@@ -266,11 +294,13 @@ def staff_queue(
         department = session.get_one(Department, reviewer.department_id)
         groups = [(department.code, department.name, reports)]
     else:
-        reports_by_category = {code: [] for code in CATEGORIES}
+        reports_by_category = {entry.code: [] for entry in catalog if entry.active}
         for report, department_name in reports:
-            reports_by_category[report.category].append((report, department_name))
+            reports_by_category.setdefault(report.category, []).append((report, department_name))
+        if category is not None:
+            reports_by_category.setdefault(category, [])
         groups = [
-            (code, code.capitalize(), entries)
+            (code, names.get(code, code.capitalize()), entries)
             for code, entries in reports_by_category.items()
             if category is None or code == category
         ]
@@ -279,7 +309,7 @@ def staff_queue(
             "code": code,
             "title": title,
             "reports": entries,
-            "open_count": sum(report.status == "open" for report, _ in entries),
+            "open_count": sum(report.status != "in_progress" for report, _ in entries),
             "in_progress_count": sum(
                 report.status == "in_progress" for report, _ in entries
             ),
@@ -298,7 +328,20 @@ def staff_queue(
             ),
             "cards": cards,
             "scoped_queue": scoped_queue,
-            "categories": CATEGORIES,
+            "waiting": waiting,
+            "verification": verification,
+            "can_verify": can_verify,
+            "queue_view": "verification=true" if verification else "waiting=true" if waiting else "",
+            "has_waiting": waiting or session.scalar(select(Report.id).where(
+                report_scope(reviewer), Report.status == "needs_information"
+            ).limit(1)) is not None,
+            "now": datetime.now(UTC),
+            "critical_reports": critical_escalation_ids(session, [report for report, _ in reports])
+            if staff_can(reviewer, "confirm_critical") else set(),
+            "categories": {
+                code: names.get(code, code.capitalize())
+                for code in reports_by_category
+            } if not scoped_queue else {},
             "category": category,
         },
     )
@@ -309,12 +352,14 @@ def report_detail(
     request: Request, session: DatabaseSession, reviewer: PageReviewer, report_id: int
 ):
     report = scoped_report(session, reviewer, report_id)
+    category_entry = find_category(session, report.municipality_id, report.category)
+    reopen_request = pending_reopen_request(session, report)
     departments = session.scalars(
         select(Department)
         .where(Department.municipality_id == reviewer.municipality_id)
         .order_by(Department.name)
     ).all()
-    history = session.execute(
+    event_query = (
         select(ReportEvent, StaffUser.username)
         .outerjoin(
             StaffUser,
@@ -325,7 +370,28 @@ def report_detail(
         )
         .where(ReportEvent.report_id == report.id)
         .order_by(ReportEvent.created_at, ReportEvent.id)
-    ).all() if staff_can(reviewer, "audit") else []
+    )
+    history = session.execute(event_query).all() if staff_can(reviewer, "audit") else []
+    show_notes = report.pilot_workflow and staff_can(reviewer, "internal_note")
+    internal_notes = session.execute(
+        event_query.where(ReportEvent.action == "internal_note")
+    ).all() if show_notes else []
+    resolution_rows = session.execute(
+        select(ReportEvent, ResolutionPhoto.kind)
+        .outerjoin(ResolutionPhoto, ResolutionPhoto.event_id == ReportEvent.id)
+        .where(ReportEvent.report_id == report.id, ReportEvent.action == "resolution_submitted")
+        .order_by(ReportEvent.id.desc(), ResolutionPhoto.kind.desc())
+    ).all() if report.pilot_workflow else []
+    resolutions = {}
+    for event, kind in resolution_rows:
+        evidence = resolutions.setdefault(event, [])
+        if kind:
+            path = request.url_for(
+                "resolution_photo", report_id=report.id, event_id=event.id, kind=kind,
+            ).path
+            evidence.append((kind, signed_media_path(
+                request, path, reviewer.id, report.id, f"resolution:{event.id}:{kind}",
+            )))
     assignees = session.scalars(
         select(StaffUser)
         .where(
@@ -339,28 +405,70 @@ def report_detail(
     receipt = session.scalar(
         select(TelegramJob.state).where(TelegramJob.event_key == f"receipt:{report.id}")
     )
-    photo = session.execute(
+    information_request = pending_information(session, report.id) if report.status == "needs_information" else None
+    information_delivery = None
+    if information_request is not None:
+        if information_request.action == "location_requested":
+            information_delivery = receipt
+        else:
+            information_delivery = session.scalar(select(TelegramJob.state).where(
+                TelegramJob.event_key == f"status:{information_request.id}"
+            ))
+    photos = session.execute(
         select(
+            ReportPhoto.position,
             ReportPhoto.jpeg_bytes.is_not(None).label("stored"),
             ReportPhoto.observation,
             TelegramJob.state.label("status"),
         )
-        .join(TelegramJob, TelegramJob.report_id == ReportPhoto.report_id)
-        .where(ReportPhoto.report_id == report.id, TelegramJob.kind == "observe_photo")
-    ).one_or_none()
+        .outerjoin(TelegramJob, and_(
+            TelegramJob.report_id == ReportPhoto.report_id,
+            TelegramJob.kind == "observe_photo",
+            func.coalesce(TelegramJob.payload["position"].as_integer(), 1) == ReportPhoto.position,
+        ))
+        .where(ReportPhoto.report_id == report.id)
+        .order_by(ReportPhoto.position)
+    ).all()
+    photo_paths = {}
+    for photo in photos:
+        if not photo.stored:
+            continue
+        if photo.position == 1:
+            path = request.url_for("report_photo", report_id=report.id).path
+        else:
+            path = request.url_for(
+                "report_photo_at", report_id=report.id, position=photo.position
+            ).path
+        photo_paths[photo.position] = (
+            signed_media_path(request, path, reviewer.id, report.id, f"photo:{photo.position}")
+            if report.pilot_workflow else path
+        )
     return templates.TemplateResponse(
         request,
         "report.html",
         {
             "reviewer": reviewer,
             "report": report,
+            "category_name": category_entry.name if category_entry else report.category.capitalize(),
+            "workflow_options": transition_options(
+                report, reviewer.role, has_reopen_request=reopen_request is not None,
+            ),
+            "reopen_request": reopen_request,
+            "resolutions": resolutions,
+            "resolution_evidence_required": bool(category_entry and category_entry.resolution_evidence_required),
+            "show_notes": show_notes,
+            "internal_notes": internal_notes,
+            "information_request": information_request,
+            "information_delivery": information_delivery,
+            "now": datetime.now(UTC),
             "departments": departments,
             "department_names": {
                 department.id: department.name for department in departments
             },
             "history": history,
             "receipt": receipt,
-            "photo": photo,
+            "photos": photos,
+            "photo_paths": photo_paths,
             "triage": triage_context(session, report, reviewer),
             "assignees": assignees,
             "priorities": PRIORITIES,
@@ -368,20 +476,24 @@ def report_detail(
     )
 
 
+@router.get("/reports/{report_id}/photo/{position}", name="report_photo_at")
 @router.get("/reports/{report_id}/photo", name="report_photo")
-def report_photo(session: DatabaseSession, reviewer: Reviewer, report_id: int):
+def report_photo(
+    request: Request, session: DatabaseSession, reviewer: Reviewer, report_id: int,
+    position: int = 1, signature: Annotated[str, Query(max_length=512)] = "",
+):
+    report = scoped_report(session, reviewer, report_id)
+    if not 1 <= position <= 3:
+        raise HTTPException(status_code=404, detail="Photo not available.")
+    if report.pilot_workflow:
+        require_media_signature(request, signature, reviewer.id, report_id, f"photo:{position}")
     jpeg = session.scalar(
         select(ReportPhoto.jpeg_bytes)
-        .join(Report, Report.id == ReportPhoto.report_id)
-        .where(
-            Report.id == report_id, report_scope(reviewer)
-        )
+        .where(ReportPhoto.report_id == report_id, ReportPhoto.position == position)
     )
     if jpeg is None:
         raise HTTPException(status_code=404, detail="Photo not available.")
-    return Response(
-        jpeg, media_type="image/jpeg", headers={"X-Content-Type-Options": "nosniff"}
-    )
+    return private_jpeg(jpeg)
 
 
 @router.post("/reports/{report_id}/route")
@@ -401,6 +513,8 @@ def route_report(
         raise HTTPException(
             status_code=409, detail="The report changed. Reopen it before routing."
         )
+    if report.pilot_workflow and report.status not in ("submitted", "under_review"):
+        raise HTTPException(status_code=409, detail="Routing changes require a report under review.")
     department = scoped_department(session, reviewer, department_id)
     if reviewer.role == "head" and department.id != reviewer.department_id:
         raise HTTPException(status_code=403, detail="Choose your own department.")
@@ -434,12 +548,15 @@ def assign_report(
     version: Annotated[int, Form(gt=0)],
     reason: Annotated[str, Form(min_length=1, max_length=250)],
     csrf_token: Annotated[str, Form()],
+    reset_target: Annotated[bool, Form()] = False,
 ):
     verify_csrf(request, csrf_token)
     require_action(reviewer, "assign")
     report = scoped_report(session, reviewer, report_id, lock=True)
     if report.version != version or report.status == "closed" or report.department_id is None:
         raise HTTPException(status_code=409, detail="Refresh and confirm an open report's department.")
+    if report.pilot_workflow and report.status != "accepted":
+        raise HTTPException(status_code=409, detail="Accept the report before assigning work.")
     employee = session.scalar(
         select(StaffUser).where(
             StaffUser.id == assignee_id,
@@ -451,6 +568,10 @@ def assign_report(
     )
     if employee is None or not reason.strip():
         raise HTTPException(status_code=422, detail="Choose an active department employee and give a reason.")
+    if reset_target and (
+        not report.pilot_workflow or report.assignee_id is None or report.assignee_id == employee.id
+    ):
+        raise HTTPException(status_code=422, detail="Reset the target only when reassigning pilot work.")
     if report.assignee_id != employee.id:
         session.add(ReportEvent(
             report_id=report.id, actor_id=reviewer.id, action="assigned",
@@ -459,6 +580,13 @@ def assign_report(
         ))
         report.assignee_id = employee.id
         report.version += 1
+        if reset_target:
+            previous_due = report.resolution_due_at
+            report.resolution_due_at = datetime.now(UTC) + timedelta(hours=report.resolution_target_hours)
+            session.add(ReportEvent(
+                report_id=report.id, actor_id=reviewer.id, action="resolution_target_reset",
+                reason=f"{reason.strip()} ({previous_due.isoformat()} → {report.resolution_due_at.isoformat()})",
+            ))
         session.commit()
     return RedirectResponse(
         request.url_for("report_detail", report_id=report_id).path, status_code=303

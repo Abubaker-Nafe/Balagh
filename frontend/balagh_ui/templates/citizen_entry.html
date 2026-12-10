@@ -1,0 +1,10 @@
+{% extends "citizen_base.html" %}
+{% block title %}متابعة البلاغات · بلاغ{% endblock %}
+{% block content %}
+<section class="panel detail-panel">
+  <h1>متابعة البلاغات</h1>
+  <p id="exchange-status" role="status">اطلب رابطاً جديداً من بوت بلاغ في تيليجرام.</p>
+  <noscript><p>فعّل JavaScript في المتصفح لفتح الرابط الآمن.</p></noscript>
+</section>
+<script type="module" src="/static/citizen-exchange.js"></script>
+{% endblock %}

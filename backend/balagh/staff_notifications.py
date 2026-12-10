@@ -1,12 +1,13 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi import APIRouter, Form, HTTPException, Query, Request
 from fastapi.responses import RedirectResponse
-from sqlalchemy import or_, select
+from sqlalchemy import and_, func, or_, select
 
 from balagh.models import (
     Report,
+    ReportEvent,
     TelegramDeliveryAttempt,
     TelegramDeliveryRetry,
     TelegramJob,
@@ -16,11 +17,20 @@ from balagh.staff import (
     PageReviewer,
     Reviewer,
     require_action,
+    scoped_report,
     templates,
     verify_csrf,
 )
 
 router = APIRouter(prefix="/staff/notifications")
+
+NOTICE_LABELS = {
+    "info_requested": "Request for information",
+    "info_provided": "Citizen reply acknowledgement",
+    "duplicate_confirmed": "Duplicate closure",
+    "resolution_submitted": "Resolution submitted",
+    "reopen_declined": "Reopening decision",
+}
 
 
 def report_notifications(municipality_id: str):
@@ -33,18 +43,49 @@ def report_notifications(municipality_id: str):
 
 @router.get("")
 def notification_queue(
-    request: Request, session: DatabaseSession, reviewer: PageReviewer
+    request: Request,
+    session: DatabaseSession,
+    reviewer: PageReviewer,
+    view: Literal["all", "recovery"] = "all",
+    report_id: Annotated[int | None, Query(gt=0)] = None,
 ):
     require_action(reviewer, "administer")
-    rows = session.execute(
+    if report_id is not None:
+        scoped_report(session, reviewer, report_id)
+    query = (
         report_notifications(reviewer.municipality_id)
-        .where(or_(TelegramJob.state == "failed", TelegramJob.retry_from_attempt > 0))
-        .order_by(TelegramJob.run_at.desc(), TelegramJob.id.desc())
-        .limit(100)
-    ).all()
+        .add_columns(ReportEvent.action)
+        .outerjoin(
+            ReportEvent,
+            and_(
+                ReportEvent.report_id == Report.id,
+                func.concat("status:", ReportEvent.id) == TelegramJob.event_key,
+            ),
+        )
+    )
+    if report_id is not None:
+        query = query.where(Report.id == report_id)
+    if view == "recovery":
+        query = query.where(
+            or_(TelegramJob.state == "failed", TelegramJob.retry_from_attempt > 0)
+        )
+    entries = session.execute(query.order_by(TelegramJob.id.desc()).limit(100)).all()
+    rows = [
+        (
+            job,
+            related_id,
+            NOTICE_LABELS.get(action)
+            or (
+                "Submission receipt"
+                if job.event_key.startswith("receipt:")
+                else "Report update"
+            ),
+        )
+        for job, related_id, action in entries
+    ]
     attempts = session.scalars(
         select(TelegramDeliveryAttempt)
-        .where(TelegramDeliveryAttempt.job_id.in_([job.id for job, _ in rows]))
+        .where(TelegramDeliveryAttempt.job_id.in_([job.id for job, _, _ in rows]))
         .order_by(TelegramDeliveryAttempt.attempt)
     ).all()
     history = {}
@@ -53,7 +94,13 @@ def notification_queue(
     return templates.TemplateResponse(
         request,
         "notifications.html",
-        {"reviewer": reviewer, "rows": rows, "history": history},
+        {
+            "reviewer": reviewer,
+            "rows": rows,
+            "history": history,
+            "view": view,
+            "report_id": report_id,
+        },
     )
 
 

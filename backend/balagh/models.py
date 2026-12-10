@@ -8,24 +8,38 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     LargeBinary,
     String,
     UniqueConstraint,
+    case,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 DEMO_MUNICIPALITY = "demo"
 PRIORITIES = ("low", "medium", "high", "critical")
+REVIEW_TARGET_STATUSES = ("submitted", "under_review")
+RESOLUTION_TARGET_STATUSES = ("accepted", "in_progress", "resolved")
 FINISHED_DRAFT_STATES = ("submitted", "expired")
-ReportStatus = Literal["open", "in_progress", "closed"]
+DemoStatus = Literal["open", "in_progress", "closed"]
+ReportStatus = Literal[
+    "open", "submitted", "under_review", "needs_information", "accepted",
+    "in_progress", "resolved", "rejected", "closed",
+]
+DEMO_STATUS_LABELS = {"open": "Open", "in_progress": "In progress", "closed": "Closed"}
 REPORT_STATUS_LABELS: dict[ReportStatus, str] = {
-    "open": "Open",
-    "in_progress": "In progress",
-    "closed": "Closed",
+    **DEMO_STATUS_LABELS,
+    "submitted": "Submitted",
+    "under_review": "Under review",
+    "needs_information": "Needs information",
+    "accepted": "Accepted",
+    "resolved": "Resolved",
+    "rejected": "Rejected",
 }
 
 
@@ -42,12 +56,43 @@ class Municipality(Base):
 
 class Department(Base):
     __tablename__ = "departments"
-    __table_args__ = (UniqueConstraint("municipality_id", "code"),)
+    __table_args__ = (
+        UniqueConstraint("municipality_id", "code"),
+        UniqueConstraint("municipality_id", "id", name="department_municipality_identity"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     municipality_id: Mapped[str] = mapped_column(ForeignKey("municipalities.id"))
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(100))
+
+
+class ReportCategory(Base):
+    __tablename__ = "report_categories"
+    __table_args__ = (
+        UniqueConstraint("municipality_id", "code"),
+        ForeignKeyConstraint(
+            ["municipality_id", "department_id"],
+            ["departments.municipality_id", "departments.id"],
+            name="category_municipal_department",
+        ),
+        CheckConstraint("code ~ '^[a-z][a-z0-9_-]{0,19}$'", name="category_code"),
+        CheckConstraint(
+            "review_hours BETWEEN 1 AND 8760 AND resolution_hours BETWEEN 1 AND 8760",
+            name="category_target_hours",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    municipality_id: Mapped[str] = mapped_column(ForeignKey("municipalities.id"))
+    code: Mapped[str] = mapped_column(String(20))
+    name: Mapped[str] = mapped_column(String(100))
+    arabic_name: Mapped[str] = mapped_column(String(60))
+    active: Mapped[bool] = mapped_column(server_default=text("false"))
+    department_id: Mapped[int | None]
+    review_hours: Mapped[int] = mapped_column(server_default="48")
+    resolution_hours: Mapped[int] = mapped_column(server_default="168")
+    resolution_evidence_required: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
 class StaffUser(Base):
@@ -100,6 +145,25 @@ class CitizenAccount(Base):
     blocked: Mapped[bool] = mapped_column(server_default=text("false"))
 
 
+class WebsiteLoginToken(Base):
+    __tablename__ = "website_login_tokens"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    citizen_id: Mapped[int] = mapped_column(ForeignKey("citizen_accounts.telegram_user_id"), index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class CitizenWebSession(Base):
+    __tablename__ = "citizen_web_sessions"
+
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    citizen_id: Mapped[int] = mapped_column(ForeignKey("citizen_accounts.telegram_user_id"), index=True)
+    csrf_token: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class TelegramUpdate(Base):
     __tablename__ = "telegram_updates"
 
@@ -114,7 +178,8 @@ class Draft(Base):
     __table_args__ = (
         CheckConstraint(
             "state IN ('category', 'description', 'transcribing', 'voice_review', "
-            "'voice_failed', 'location', 'confirm', 'submitted', 'expired')",
+            "'voice_failed', 'location', 'photos', 'loc_clarify', 'detail_clarify', "
+            "'confirm', 'submitted', 'expired')",
             name="report_drafts_state_check",
         ),
         Index(
@@ -136,30 +201,76 @@ class Draft(Base):
     version: Mapped[int] = mapped_column(default=1)
     category: Mapped[str | None] = mapped_column(String(32))
     description: Mapped[str | None] = mapped_column(String(1000))
+    input_method: Mapped[str | None] = mapped_column(String(16))
+    pilot_workflow: Mapped[bool] = mapped_column(server_default=text("false"))
     voice_file_id: Mapped[str | None] = mapped_column(String(512))
     transcript: Mapped[str | None] = mapped_column(String(1000))
     photo_file_id: Mapped[str | None] = mapped_column(String(512))
+    extra_photo_file_ids: Mapped[list[str]] = mapped_column(
+        ARRAY(String(512)), default=list, server_default="{}",
+    )
+
     latitude: Mapped[float | None] = mapped_column(Float(53))
     longitude: Mapped[float | None] = mapped_column(Float(53))
+    written_location: Mapped[str | None] = mapped_column(String(500))
+    written_location_usable: Mapped[bool] = mapped_column(server_default=text("false"))
+    detail_rounds: Mapped[int] = mapped_column(server_default="0")
+    details_missing: Mapped[bool] = mapped_column(server_default=text("false"))
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now() + interval '30 minutes'"),
     )
     cancel_requested: Mapped[bool] = mapped_column(server_default=text("false"))
 
+    @property
+    def photo_file_ids(self) -> list[str]:
+        return [self.photo_file_id, *self.extra_photo_file_ids] if self.photo_file_id else []
+
+    def set_photo_file_ids(self, file_ids: list[str]) -> None:
+        self.photo_file_id = file_ids[0] if file_ids else None
+        self.extra_photo_file_ids = file_ids[1:]
+
+    @property
+    def has_location(self) -> bool:
+        return self.latitude is not None or self.written_location is not None
+
 
 class Report(Base):
     __tablename__ = "reports"
     __table_args__ = (
-        CheckConstraint("category IN ('roads', 'water')"),
         CheckConstraint(
             "latitude BETWEEN -90 AND 90 AND longitude BETWEEN -180 AND 180"
+        ),
+        CheckConstraint(
+            "(location_kind = 'pin' AND latitude IS NOT NULL AND longitude IS NOT NULL "
+            "AND written_location IS NULL) OR "
+            "(pilot_workflow AND location_kind IN ('written', 'unclear') AND latitude IS NULL "
+            "AND longitude IS NULL AND written_location IS NOT NULL)",
+            name="report_location_kind",
         ),
         CheckConstraint(
             "priority IN ('low', 'medium', 'high', 'critical')", name="report_priority"
         ),
         CheckConstraint("repaired_at >= created_at", name="report_repair_time"),
         CheckConstraint(
-            "status IN ('open', 'in_progress', 'closed')", name="report_status"
+            "(NOT pilot_workflow AND status IN ('open', 'in_progress', 'closed')) OR "
+            "(pilot_workflow AND status IN ('submitted', 'under_review', "
+            "'needs_information', 'accepted', 'in_progress', 'resolved', 'rejected', 'closed'))",
+            name="report_status",
+        ),
+        CheckConstraint(
+            "(pilot_workflow AND status = 'closed') = (closure_type IS NOT NULL) AND "
+            "(closure_type IS NULL OR closure_type IN "
+            "('no_response', 'administrative', 'verified', 'duplicate_linked'))",
+            name="report_closure_type",
+        ),
+        CheckConstraint(
+            "NOT pilot_workflow OR (citizen_id IS NOT NULL AND resolution_target_hours IS NOT NULL "
+            "AND resolution_target_hours BETWEEN 1 AND 8760)",
+            name="report_pilot_target",
+        ),
+        CheckConstraint(
+            "(status = 'needs_information') = (information_due_at IS NOT NULL)",
+            name="report_information_deadline",
         ),
         CheckConstraint(
             "(status = 'closed') = (closed_at IS NOT NULL) "
@@ -167,6 +278,10 @@ class Report(Base):
             name="report_close_time",
         ),
         Index("report_queue_scope", "municipality_id", "created_at"),
+        Index(
+            "report_information_schedule", "information_due_at",
+            postgresql_where=text("status = 'needs_information'"),
+        ),
         Index(
             "report_history_scope",
             "municipality_id",
@@ -181,16 +296,30 @@ class Report(Base):
     draft_id: Mapped[UUID] = mapped_column(ForeignKey("report_drafts.id"), unique=True)
     category: Mapped[str] = mapped_column(String(32))
     description: Mapped[str] = mapped_column(String(1000))
-    latitude: Mapped[float] = mapped_column(Float(53))
-    longitude: Mapped[float] = mapped_column(Float(53))
+    citizen_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("citizen_accounts.telegram_user_id"), index=True,
+    )
+    input_method: Mapped[str | None] = mapped_column(String(16))
+    latitude: Mapped[float | None] = mapped_column(Float(53))
+    longitude: Mapped[float | None] = mapped_column(Float(53))
+    location_kind: Mapped[str] = mapped_column(String(16), server_default="pin")
+    written_location: Mapped[str | None] = mapped_column(String(500))
+    details_missing: Mapped[bool] = mapped_column(server_default=text("false"))
     department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     provisional_department_id: Mapped[int | None] = mapped_column(
         ForeignKey("departments.id")
     )
     assignee_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"), index=True)
     priority: Mapped[str | None] = mapped_column(String(16))
-    status: Mapped[ReportStatus] = mapped_column(String(16), server_default="open")
+    status: Mapped[ReportStatus] = mapped_column(String(20), server_default="open")
+    pilot_workflow: Mapped[bool] = mapped_column(server_default=text("false"))
     status_version: Mapped[int] = mapped_column(server_default="1")
+    status_changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    review_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution_target_hours: Mapped[int | None]
+    information_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closure_type: Mapped[str | None] = mapped_column(String(20))
     closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     repaired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     version: Mapped[int] = mapped_column(default=1)
@@ -202,6 +331,22 @@ class Report(Base):
     def reference(self) -> str:
         return f"BLG-{self.id:06d}"
 
+    @hybrid_property
+    def operational_due_at(self) -> datetime | None:
+        if self.status in REVIEW_TARGET_STATUSES:
+            return self.review_due_at
+        if self.status in RESOLUTION_TARGET_STATUSES:
+            return self.resolution_due_at
+        return None
+
+    @operational_due_at.inplace.expression
+    @classmethod
+    def _operational_due_at_expression(cls):
+        return case(
+            (cls.status.in_(REVIEW_TARGET_STATUSES), cls.review_due_at),
+            (cls.status.in_(RESOLUTION_TARGET_STATUSES), cls.resolution_due_at),
+        )
+
 
 class ReportEvent(Base):
     __tablename__ = "report_events"
@@ -212,17 +357,21 @@ class ReportEvent(Base):
     )
     action: Mapped[str] = mapped_column(String(32))
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"))
+    actor_citizen_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("citizen_accounts.telegram_user_id")
+    )
     previous_department_id: Mapped[int | None] = mapped_column(
         ForeignKey("departments.id")
     )
     new_department_id: Mapped[int | None] = mapped_column(ForeignKey("departments.id"))
     previous_assignee_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"))
     new_assignee_id: Mapped[int | None] = mapped_column(ForeignKey("staff_users.id"))
-    reason: Mapped[str | None] = mapped_column(String(250))
+    reason: Mapped[str | None] = mapped_column(String(1000))
     previous_priority: Mapped[str | None] = mapped_column(String(16))
     new_priority: Mapped[str | None] = mapped_column(String(16))
-    previous_status: Mapped[ReportStatus | None] = mapped_column(String(16))
-    new_status: Mapped[ReportStatus | None] = mapped_column(String(16))
+    previous_status: Mapped[ReportStatus | None] = mapped_column(String(20))
+    new_status: Mapped[ReportStatus | None] = mapped_column(String(20))
+    closure_type: Mapped[str | None] = mapped_column(String(20))
     analysis_id: Mapped[int | None] = mapped_column(
         ForeignKey("triage_analyses.job_id"), unique=True
     )
@@ -233,11 +382,33 @@ class ReportEvent(Base):
 
 class ReportPhoto(Base):
     __tablename__ = "report_photos"
+    __table_args__ = (CheckConstraint("position BETWEEN 1 AND 3", name="report_photo_position"),)
 
     report_id: Mapped[int] = mapped_column(ForeignKey("reports.id"), primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True, server_default="1")
     telegram_file_id: Mapped[str | None] = mapped_column(String(512))
     jpeg_bytes: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
     observation: Mapped[str | None] = mapped_column(String(1000))
+
+
+class ResolutionPhoto(Base):
+    __tablename__ = "resolution_photos"
+    __table_args__ = (CheckConstraint("kind IN ('before', 'after')", name="resolution_photo_kind"),)
+
+    event_id: Mapped[int] = mapped_column(ForeignKey("report_events.id"), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    jpeg_bytes: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+
+
+class CitizenFeedback(Base):
+    __tablename__ = "citizen_feedback"
+    __table_args__ = (CheckConstraint("rating BETWEEN 1 AND 5", name="citizen_feedback_rating"),)
+
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id"), primary_key=True)
+    citizen_id: Mapped[int] = mapped_column(ForeignKey("citizen_accounts.telegram_user_id"))
+    rating: Mapped[int]
+    comment: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TelegramJob(Base):
@@ -342,6 +513,7 @@ class DuplicateCandidate(Base):
             "semantic_similarity BETWEEN 0 AND 1",
             name="duplicate_semantic_similarity_range",
         ),
+        CheckConstraint("location_similarity BETWEEN 0 AND 1", name="duplicate_location_similarity_range"),
     )
 
     analysis_id: Mapped[int] = mapped_column(
@@ -350,7 +522,8 @@ class DuplicateCandidate(Base):
     matched_report_id: Mapped[int] = mapped_column(
         ForeignKey("reports.id"), primary_key=True
     )
-    distance_meters: Mapped[int]
+    distance_meters: Mapped[int | None]
+    location_similarity: Mapped[float | None]
     minutes_apart: Mapped[int]
     text_similarity: Mapped[float]
     score: Mapped[float]
@@ -378,3 +551,14 @@ class DuplicateDecision(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class ReportRelationship(Base):
+    __tablename__ = "report_relationships"
+    __table_args__ = (CheckConstraint("primary_report_id <> secondary_report_id", name="duplicate_distinct_reports"),)
+
+    secondary_report_id: Mapped[int] = mapped_column(ForeignKey("reports.id"), primary_key=True)
+    primary_report_id: Mapped[int] = mapped_column(ForeignKey("reports.id"), index=True)
+    analysis_id: Mapped[int] = mapped_column(ForeignKey("triage_analyses.job_id"))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("staff_users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

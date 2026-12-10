@@ -5,6 +5,7 @@
 .pytest_cache/
 .ruff_cache/
 .coverage
+.balagh-backups/
 __pycache__/
 *.py[cod]
 *.egg-info/

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Categories · Balagh{% endblock %}
+
+{% macro category_form(entry) %}
+<form method="post" action="/staff/categories">
+  <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+  {% if entry %}
+  <input type="hidden" name="category_id" value="{{ entry.id }}">
+  <input type="hidden" name="code" value="{{ entry.code }}">
+  {% else %}
+  <div class="form-field"><label>Code <input name="code" pattern="[a-z][a-z0-9_\-]{0,19}" required></label></div>
+  {% endif %}
+  <div class="form-field"><label>Staff label <input name="name" maxlength="100" value="{{ entry.name if entry else '' }}" required></label></div>
+  <div class="form-field"><label>Arabic label <input name="arabic_name" dir="rtl" maxlength="60" value="{{ entry.arabic_name if entry else '' }}" required></label></div>
+  <div class="form-field">
+    <label>Default department
+      <select name="department_id">
+        <option value="0">Unassigned</option>
+        {% for department in departments %}
+        <option value="{{ department.id }}"{% if entry and entry.department_id == department.id %} selected{% endif %}>{{ department.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <p><label><input type="checkbox" name="active" value="true"{% if not entry or entry.active %} checked{% endif %}> Available in Telegram intake</label></p>
+  <div class="form-field"><label>Review target (hours) <input name="review_hours" type="number" min="1" max="8760" value="{{ entry.review_hours if entry else 48 }}" required></label></div>
+  <div class="form-field"><label>Resolution target (hours) <input name="resolution_hours" type="number" min="1" max="8760" value="{{ entry.resolution_hours if entry else 168 }}" required></label></div>
+  <p><label><input type="checkbox" name="resolution_evidence_required" value="true"{% if entry and entry.resolution_evidence_required %} checked{% endif %}> Require before and after photos for resolution</label></p>
+  <button class="secondary-button" type="submit">{{ 'Save category' if entry else 'Add category' }}</button>
+</form>
+{% endmacro %}
+
+{% block content %}
+<header class="page-heading">
+  <h1>Report categories</h1>
+  <a href="/staff/departments">Manage departments</a>
+</header>
+<div class="category-grid">
+  <section class="panel detail-panel" id="add-category">
+    <h2>Add category</h2>
+    {{ category_form(none) }}
+  </section>
+  {% for entry in categories %}
+  <section class="panel detail-panel">
+    <h2>{{ entry.name }}</h2>
+    {{ category_form(entry) }}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

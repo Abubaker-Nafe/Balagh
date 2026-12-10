@@ -60,6 +60,7 @@ def test_status_notice_and_admin_retry_preserve_history_and_scope(
     assert deliver_next(sessions, BlockedSender())
     retry = f"/staff/notifications/{notice_id}/retry"
     data = {"csrf_token": token, "attempts": 1}
+    assert client.get("/staff/notifications").status_code == 403
     assert client.post(retry, data=data).status_code == 403
     with sessions.begin() as session:
         session.scalars(select(StaffUser)).one().role = "admin"
@@ -77,6 +78,12 @@ def test_status_notice_and_admin_retry_preserve_history_and_scope(
     sender = FakeTelegram()
     while deliver_next(sessions, sender):
         pass
+    deliveries = client.get(f"/staff/notifications?report_id={report_id}")
+    assert "Submission receipt" in deliveries.text and "Report update" in deliveries.text
+    assert "Retry notification" not in deliveries.text
+    recovery = client.get("/staff/notifications?view=recovery")
+    assert "Report update" in recovery.text and "Submission receipt" not in recovery.text
+    assert client.get(f"/staff/notifications?report_id={foreign_id}").status_code == 404
     with sessions() as session:
         job = session.get_one(TelegramJob, notice_id)
         assert (job.state, job.attempts, job.retry_from_attempt) == ("sent", 2, 1)

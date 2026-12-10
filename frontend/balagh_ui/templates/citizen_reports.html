@@ -1,0 +1,21 @@
+{% extends "citizen_base.html" %}
+{% block title %}بلاغاتي · بلاغ{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>بلاغاتي</h1></header>
+<section class="panel detail-panel">
+  {% if reports %}
+  <ul class="category-reports">
+    {% for report in reports %}
+    <li class="queue-report">
+      <a class="report-link" href="/citizen/reports/{{ report.id }}"><bdi>{{ report.reference }}</bdi></a>
+      <p>{{ status_labels[report.status] }}</p>
+      <p dir="auto">{{ report.description|truncate(150) }}</p>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p>لا توجد بلاغات في هذه الصفحة.</p>
+  {% endif %}
+  {% if next_before %}<a href="/citizen/reports?before={{ next_before }}">بلاغات أقدم</a>{% endif %}
+</section>
+{% endblock %}

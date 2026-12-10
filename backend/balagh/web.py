@@ -9,21 +9,29 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
+from balagh.citizen import router as citizen_router
 from balagh.config import Settings
 from balagh.db import open_database
 from balagh.intake import Update, process_update
+from balagh.knowledge_parser import MAX_FILE_BYTES
 from balagh.models import DEMO_MUNICIPALITY, Municipality
 from balagh.staff import STAFF_SESSION_LIFETIME, DatabaseSession
 from balagh.staff import router as staff_router
 from balagh.staff_accounts import router as staff_accounts_router
+from balagh.staff_knowledge import public_router as public_knowledge_router
+from balagh.staff_knowledge import router as staff_knowledge_router
 from balagh.staff_notifications import router as staff_notifications_router
 from balagh.staff_triage import router as staff_triage_router
 from balagh.staff_workflow import router as staff_workflow_router
+from balagh.staff_workload import router as staff_workload_router
+from balagh.triage.embeddings import FastEmbedProvider
+from balagh.website_links import WebsiteLinks
 from balagh_ui import STATIC_DIR
 
 logger = getLogger("uvicorn.error")
@@ -62,6 +70,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         },
     )
     app.state.sessions = sessionmaker(engine)
+    app.state.website_links = WebsiteLinks.from_settings(settings)
+    app.state.media_signer = URLSafeTimedSerializer(session_secret, salt="balagh-staff-media")
+    app.state.pilot_image_max_bytes = settings.pilot_image_max_bytes
+    app.state.information_wait = timedelta(hours=settings.information_wait_hours)
+    app.state.knowledge_base_enabled = settings.knowledge_base_enabled
     app.add_middleware(
         SessionMiddleware,
         secret_key=session_secret,
@@ -77,16 +90,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(staff_router)
     app.include_router(staff_accounts_router)
+    if settings.knowledge_base_enabled:
+        app.state.knowledge_embeddings = FastEmbedProvider()
+        app.include_router(staff_knowledge_router)
+        app.include_router(public_knowledge_router)
     app.include_router(staff_notifications_router)
     app.include_router(staff_workflow_router)
+    app.include_router(staff_workload_router)
     app.include_router(staff_triage_router)
+    app.include_router(citizen_router)
 
     @app.middleware("http")
     async def response_metadata(request: Request, call_next):
         started = perf_counter()
+        path = request.url.path
+        if settings.knowledge_base_enabled and request.method == "POST" and (
+            path.rstrip("/") == "/staff/knowledge"
+            or (path.startswith("/staff/knowledge/") and path.rstrip("/").endswith("/versions"))
+        ):
+            length = request.headers.get("content-length", "")
+            if not length.isascii() or not length.isdecimal() or len(length) > 8:
+                return JSONResponse({"detail": "A bounded upload is required."}, status_code=411)
+            if int(length) > MAX_FILE_BYTES + 64 * 1024:
+                return JSONResponse({"detail": "Upload a file of at most 5 MiB."}, status_code=413)
         response = await call_next(request)
         if request.url.path.startswith("/staff"):
             response.headers["Cache-Control"] = "no-store"
+        elif path.startswith(("/citizen", "/knowledge/")) or path == "/api/v1/auth/website-exchange":
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+            )
         elif request.url.path == "/telegram/webhook":
             logger.info(
                 "Telegram webhook returned %s in %.1f ms",
@@ -139,6 +174,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning("Telegram update ignored because the chat context was unauthorized.")
             return {"ok": True}
         with session.begin():
-            return process_update(session, update, chat_id, draft_idle_timeout)
+            return process_update(
+                session, update, chat_id, draft_idle_timeout, pilot=settings.pilot_workflow_enabled,
+                information_wait=app.state.information_wait,
+                pilot_image_max_bytes=settings.pilot_image_max_bytes,
+                website_links=app.state.website_links,
+                knowledge_enabled=settings.knowledge_base_enabled,
+            )
 
     return app
