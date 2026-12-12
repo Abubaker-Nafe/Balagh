@@ -16,6 +16,7 @@ from balagh.models import (
     ReportEvent,
     WebsiteLoginToken,
 )
+from balagh.report_map import map_payload, map_pins
 from balagh.report_workflow import (
     PUBLIC_STATUS,
     pending_information,
@@ -182,6 +183,19 @@ def citizen_report(request: Request, session: DatabaseSession, report_id: int):
         "feedback": session.get(CitizenFeedback, report.id), "can_feedback": can_give_feedback(report),
         "can_reopen": report.pilot_workflow and report.status == "resolved" and reopened is None,
         "reopen_pending": reopened is not None,
+    })
+
+
+@router.get("/citizen/map")
+def citizen_map(request: Request, session: DatabaseSession):
+    require_website(request)
+    viewer = citizen_session(request, session)
+    if viewer is None:
+        return RedirectResponse("/citizen", status_code=303)
+    pins, more = map_pins(session, (owned_reports(viewer).whereclause,))
+    return templates.TemplateResponse(request, "citizen_map.html", {
+        "viewer": viewer, "pins": pins[:25], "more": more,
+        "map": map_payload(pins, [], request.app.state.map_tiles, citizen=True),
     })
 
 

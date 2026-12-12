@@ -176,6 +176,33 @@ def test_staff_queue_filters_roads_and_water_reports(chat, client, sessions):
     assert client.get("/staff", params={"category": "unknown"}).status_code == 422
 
 
+def test_queue_pages_preserve_card_counts_and_category_scope(chat, client, sessions, monkeypatch):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    chat.submit("roads")
+    chat.submit("roads")
+    chat.submit("water")
+    monkeypatch.setattr("balagh.staff.QUEUE_PAGE_SIZE", 1)
+    index = client.get("/staff")
+    assert index.status_code == 200
+    assert "2 open" in index.text and "<dd>3</dd>" in index.text
+    assert "View all Roads reports" in index.text
+    assert "BLG-000001" not in index.text and "BLG-000002" in index.text and "BLG-000003" in index.text
+    first = client.get("/staff?category=roads")
+    second = client.get("/staff?category=roads&page=2")
+    assert "Page 1 of 2" in first.text and "Page 2 of 2" in second.text
+    assert "BLG-000002" in first.text and "BLG-000001" in second.text
+    assert all("2 open" in response.text and "BLG-000003" not in response.text for response in (first, second))
+    with sessions.begin() as session:
+        reviewer = session.scalars(select(StaffUser)).one()
+        reviewer.role = "head"
+        reviewer.department_id = session.scalar(select(Department.id).where(Department.code == "roads"))
+    head = client.get("/staff?page=2")
+    assert "Page 2 of 2" in head.text and "2 open" in head.text
+    assert "BLG-000001" in head.text and "BLG-000003" not in head.text
+    assert 'id="water-heading"' not in head.text
+
+
 @pytest.mark.parametrize("page", ["queue", "report"])
 def test_guest_sign_in_returns_to_the_requested_staff_page(
     chat, client, sessions, page

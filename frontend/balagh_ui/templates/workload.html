@@ -54,6 +54,7 @@
   <a href="/staff/workload?{{ month }}">This month</a>
   <a href="/staff/workload.csv?{{ query }}">Download reports CSV</a>
   <a href="/staff/workload.pdf?{{ query }}">Download management PDF</a>
+  <a href="/staff/map?{{ query }}">Show reports on map</a>
 </nav>
 <dl class="report-overview panel" aria-label="Response time and operational targets">
   <div>
@@ -95,6 +96,42 @@
   {% else %}
   <p>No current reports were submitted in this date range.</p>
   {% endif %}
+</section>
+<div class="category-grid">
+  <section class="panel detail-panel">
+    <h2>Reassignments</h2>
+    {% if reassignments.reports %}
+    <p>{{ compliance(reassignments.reassigned, reassignments.reports) }} changed department or assignee after an initial assignment.</p>
+    {% else %}<p>No reports in this view.</p>{% endif %}
+  </section>
+  <section class="panel detail-panel">
+    <h2>Citizen feedback</h2>
+    {% if feedback.responses %}
+    <p>{{ "%.2f"|format(feedback.average_rating) }} / 5 from {{ feedback.responses }} responses.</p>
+    {% if feedback.comments %}
+    <p class="field-caption">Comments by topic. A comment may match several topics.</p>
+    <ul>{% for topic, count in feedback.themes.items() %}<li>{{ topic }} · {{ count }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% else %}<p>No feedback for reports in this view.</p>{% endif %}
+  </section>
+</div>
+<section class="panel detail-panel">
+  <h2>AI processing</h2>
+  <p>{{ processing.jobs }} report jobs · {{ processing.pending }} pending · {{ processing.failed }} failed</p>
+  <p>Staff decisions · {{ processing.applied }} applied · {{ processing.edited }} edited · {{ processing.dismissed }} dismissed</p>
+  {% set decision_total = processing.applied + processing.edited + processing.dismissed %}
+  {% if decision_total %}
+  <p class="field-caption">Applied {{ compliance(processing.applied, decision_total) }} · Dismissed {{ compliance(processing.dismissed, decision_total) }}</p>
+  {% endif %}
+  {% if processing.stages %}
+  <div class="workload-table">
+    <table><thead><tr><th scope="col">Stage</th><th scope="col">Runs</th><th scope="col">Pending</th><th scope="col">Failed</th><th scope="col">Average measured duration</th></tr></thead>
+    <tbody>{% for stage in processing.stages %}
+      <tr><td>{{ stage.label }}</td><td>{{ stage.runs }}</td><td>{{ stage.pending }}</td><td>{{ compliance(stage.failed, stage.runs) }}</td><td>{{ "%.2f s"|format(stage.average_seconds) if stage.average_seconds is not none else 'Unavailable' }}</td></tr>
+    {% endfor %}</tbody></table>
+  </div>
+  <p class="field-caption">Stage timings include saved triage checkpoints. Report jobs include photo observation and triage.</p>
+  {% else %}<p class="field-caption">No saved triage stage timings for these reports.</p>{% endif %}
 </section>
 {% if volume %}
 <section class="panel detail-panel">

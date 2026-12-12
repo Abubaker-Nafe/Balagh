@@ -1,0 +1,17 @@
+{% extends "citizen_base.html" %}
+{% block title %}خريطة بلاغاتي · بلاغ{% endblock %}
+{% block extra_head %}{% include "map_assets.html" %}{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>خريطة بلاغاتي</h1></header>
+<section class="panel detail-panel">
+  {% if pins %}
+  {% set citizen_map = true %}
+  {% include "map_panel.html" %}
+  {% if more %}<p>تظهر أحدث ١٠٠٠ نقطة من بلاغاتك.</p>{% endif %}
+  <h2>أحدث مواقع بلاغاتي</h2>
+  <ul>{% for pin in pins %}
+    <li><a dir="ltr" href="/citizen/reports/{{ pin.id }}">BLG-{{ "%06d"|format(pin.id) }}</a> · <span dir="ltr">{{ "%.6f, %.6f"|format(pin.lat, pin.lon) }}</span></li>
+  {% endfor %}</ul>
+  {% else %}<p>لا توجد بلاغات مرتبطة بموقع على الخريطة.</p>{% endif %}
+</section>
+{% endblock %}

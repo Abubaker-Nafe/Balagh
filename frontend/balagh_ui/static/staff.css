@@ -699,3 +699,6 @@ button { cursor: pointer; }
   .recommendation-summary { gap: .55rem; }
   .recommendation-summary > div { padding-inline: .65rem; }
 }
+.queue-pages {
+  padding: .65rem 1rem;
+}

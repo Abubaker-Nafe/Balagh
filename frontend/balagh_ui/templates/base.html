@@ -20,7 +20,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Balagh{% endblock %}</title>
-  <link rel="stylesheet" href="/static/staff.css?v=7">
+  <link rel="stylesheet" href="/static/staff.css?v=8">
+  {% block extra_head %}{% endblock %}
 </head>
 <body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
   {% if reviewer %}
@@ -39,6 +40,11 @@
         </a>
         {% if staff_can(reviewer, "view_workload") %}
         <a href="/staff/workload"{% if request.url.path == '/staff/workload' %} aria-current="page"{% endif %}>Workload</a>
+        <a href="/staff/audit"{% if request.url.path == '/staff/audit' %} aria-current="page"{% endif %}>Audit log</a>
+        <a href="/staff/analytics"{% if request.url.path == '/staff/analytics' %} aria-current="page"{% endif %}>Analytics</a>
+        {% endif %}
+        {% if staff_can(reviewer, "view_map") %}
+        <a href="/staff/map"{% if request.url.path == '/staff/map' %} aria-current="page"{% endif %}>Report map</a>
         {% endif %}
         {% if request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge") %}
         <a href="/staff/knowledge/search"{% if request.url.path == '/staff/knowledge/search' %} aria-current="page"{% endif %}>Search policies</a>

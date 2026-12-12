@@ -15,20 +15,28 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
+from balagh.analytics_db import AnalyticsReader
 from balagh.citizen import router as citizen_router
 from balagh.config import Settings
 from balagh.db import open_database
 from balagh.intake import Update, process_update
 from balagh.knowledge_parser import MAX_FILE_BYTES
 from balagh.models import DEMO_MUNICIPALITY, Municipality
+from balagh.report_map import MapTiles
 from balagh.staff import STAFF_SESSION_LIFETIME, DatabaseSession
 from balagh.staff import router as staff_router
 from balagh.staff_accounts import router as staff_accounts_router
+from balagh.staff_analytics import api_router as staff_analytics_api
+from balagh.staff_analytics import router as staff_analytics_router
+from balagh.staff_audit import api_router as staff_audit_api
+from balagh.staff_audit import router as staff_audit_router
 from balagh.staff_knowledge import public_router as public_knowledge_router
 from balagh.staff_knowledge import router as staff_knowledge_router
+from balagh.staff_map import router as staff_map_router
 from balagh.staff_notifications import router as staff_notifications_router
 from balagh.staff_triage import router as staff_triage_router
 from balagh.staff_workflow import router as staff_workflow_router
+from balagh.staff_workload import api_router as staff_exports_api
 from balagh.staff_workload import router as staff_workload_router
 from balagh.triage.embeddings import FastEmbedProvider
 from balagh.website_links import WebsiteLinks
@@ -48,12 +56,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     permitted_chats = settings.test_chat_ids()
     draft_idle_timeout = timedelta(minutes=settings.draft_idle_minutes)
     engine = open_database(settings.database_url, settings.database_schema)
+    analytics_url = settings.analytics_database_url.get_secret_value()
+    analytics = AnalyticsReader(open_database(analytics_url, settings.database_schema)) if analytics_url else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         try:
             yield
         finally:
+            if analytics is not None:
+                analytics.engine.dispose()
             engine.dispose()
 
     app = FastAPI(
@@ -75,6 +87,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.pilot_image_max_bytes = settings.pilot_image_max_bytes
     app.state.information_wait = timedelta(hours=settings.information_wait_hours)
     app.state.knowledge_base_enabled = settings.knowledge_base_enabled
+    app.state.map_tiles = MapTiles.from_config(settings.map_tile_url, settings.map_tile_attribution)
+    app.state.analytics_reader = analytics
     app.add_middleware(
         SessionMiddleware,
         secret_key=session_secret,
@@ -97,6 +111,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(staff_notifications_router)
     app.include_router(staff_workflow_router)
     app.include_router(staff_workload_router)
+    app.include_router(staff_exports_api)
+    app.include_router(staff_audit_router)
+    app.include_router(staff_audit_api)
+    app.include_router(staff_analytics_router)
+    app.include_router(staff_analytics_api)
+    app.include_router(staff_map_router)
     app.include_router(staff_triage_router)
     app.include_router(citizen_router)
 
@@ -114,7 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if int(length) > MAX_FILE_BYTES + 64 * 1024:
                 return JSONResponse({"detail": "Upload a file of at most 5 MiB."}, status_code=413)
         response = await call_next(request)
-        if request.url.path.startswith("/staff"):
+        if path.startswith(("/staff", "/api/v1/staff/", "/api/v1/admin/")):
             response.headers["Cache-Control"] = "no-store"
         elif path.startswith(("/citizen", "/knowledge/")) or path == "/api/v1/auth/website-exchange":
             response.headers["Cache-Control"] = "no-store"
@@ -122,6 +142,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
             )
+            if path == "/citizen/map" and app.state.map_tiles.origin:
+                response.headers["Content-Security-Policy"] += f"; img-src 'self' {app.state.map_tiles.origin}"
         elif request.url.path == "/telegram/webhook":
             logger.info(
                 "Telegram webhook returned %s in %.1f ms",

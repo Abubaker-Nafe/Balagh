@@ -44,6 +44,7 @@ templates.env.globals["demo_status_labels"] = DEMO_STATUS_LABELS
 templates.env.globals["staff_can"] = staff_can
 password_hasher = PasswordHasher()
 STAFF_SESSION_LIFETIME = timedelta(hours=8)
+QUEUE_PAGE_SIZE = 25
 
 
 def get_session(request: Request):
@@ -251,6 +252,17 @@ def report_listing(reviewer: StaffUser):
     )
 
 
+def queue_page_url(category: str | None, page: int, *, waiting: bool, verification: bool) -> str:
+    parameters = {"page": page}
+    if category is not None:
+        parameters["category"] = category
+    if waiting:
+        parameters["waiting"] = "true"
+    if verification:
+        parameters["verification"] = "true"
+    return "/staff?" + urlencode(parameters)
+
+
 @router.get("", name="staff_queue")
 def staff_queue(
     request: Request,
@@ -259,6 +271,7 @@ def staff_queue(
     category: str | None = None,
     waiting: bool = False,
     verification: bool = False,
+    page: Annotated[int, Query(ge=1, le=100_000)] = 1,
 ):
     can_verify = staff_can(reviewer, "verify_resolution")
     if verification:
@@ -270,68 +283,90 @@ def staff_queue(
     names = {entry.code: entry.name for entry in catalog}
     if scoped_queue:
         category = None
-    if category is not None and category not in names:
-        raise HTTPException(status_code=422, detail="Choose a report category.")
     if verification:
         status_filter = Report.status == "resolved"
     elif waiting:
         status_filter = Report.status == "needs_information"
     else:
         status_filter = Report.status.not_in(("closed", "rejected", "needs_information"))
-    query = (
-        report_listing(reviewer)
-        .where(status_filter)
-        .order_by(
-            Report.department_id.is_not(None),
-            Report.created_at.desc(),
-            Report.id.desc(),
+    official_department = select(Department.id).where(
+        Department.id == Report.department_id,
+        Department.municipality_id == Report.municipality_id,
+    ).exists()
+    totals = {
+        row.category: row for row in session.execute(
+            select(
+                Report.category, func.count().label("total"),
+                func.count().filter(Report.status == "in_progress").label("in_progress"),
+                func.count().filter(official_department).label("routed"),
+            )
+            .where(report_scope(reviewer), status_filter)
+            .group_by(Report.category)
+            .order_by(Report.category)
         )
+    }
+    if category is not None and category not in names and category not in totals:
+        raise HTTPException(status_code=422, detail="Choose a report category.")
+    selected_totals = [row for code, row in totals.items() if category is None or code == category]
+    total_count = sum(row.total for row in selected_totals)
+    routed_count = sum(row.routed for row in selected_totals)
+    order = (Report.department_id.is_not(None), Report.created_at.desc(), Report.id.desc())
+    query = report_listing(reviewer).where(status_filter).order_by(*order)
+    single_card = scoped_queue or category is not None
+    if single_card:
+        last_page = max(1, (total_count + QUEUE_PAGE_SIZE - 1) // QUEUE_PAGE_SIZE)
+        page = min(page, last_page)
+        if category is not None:
+            query = query.where(Report.category == category)
+        query = query.offset((page - 1) * QUEUE_PAGE_SIZE).limit(QUEUE_PAGE_SIZE)
+    else:
+        ranked = (
+            select(Report.id, func.row_number().over(partition_by=Report.category, order_by=order).label("position"))
+            .where(report_scope(reviewer), status_filter).subquery()
+        )
+        query = query.join(ranked, ranked.c.id == Report.id).where(ranked.c.position <= QUEUE_PAGE_SIZE)
+        page = last_page = 1
+    reports = session.execute(query).all()
+    categories = dict.fromkeys(
+        [entry.code for entry in catalog if entry.active] + list(totals)
     )
     if category is not None:
-        query = query.where(Report.category == category)
-    reports = session.execute(query).all()
+        categories.setdefault(category)
     if scoped_queue:
         department = session.get_one(Department, reviewer.department_id)
-        groups = [(department.code, department.name, reports)]
+        groups = [(department.code, department.name, reports, total_count, sum(row.in_progress for row in selected_totals))]
     else:
-        reports_by_category = {entry.code: [] for entry in catalog if entry.active}
+        reports_by_category = {code: [] for code in categories}
         for report, department_name in reports:
             reports_by_category.setdefault(report.category, []).append((report, department_name))
-        if category is not None:
-            reports_by_category.setdefault(category, [])
+            categories.setdefault(report.category)
         groups = [
-            (code, names.get(code, code.capitalize()), entries)
+            (code, names.get(code, code.capitalize()), entries,
+             totals[code].total if code in totals else 0, totals[code].in_progress if code in totals else 0)
             for code, entries in reports_by_category.items()
             if category is None or code == category
         ]
     cards = [
-        {
-            "code": code,
-            "title": title,
-            "reports": entries,
-            "open_count": sum(report.status != "in_progress" for report, _ in entries),
-            "in_progress_count": sum(
-                report.status == "in_progress" for report, _ in entries
-            ),
-        }
-        for code, title, entries in groups
+        {"code": code, "title": title, "reports": entries, "open_count": count - in_progress,
+         "in_progress_count": in_progress, "truncated": not single_card and count > len(entries)}
+        for code, title, entries, count, in_progress in groups
     ]
     return templates.TemplateResponse(
         request,
         "queue.html",
         {
             "reviewer": reviewer,
-            "reports": reports,
-            "routed_count": sum(
-                report.department_id is not None and department is not None
-                for report, department in reports
-            ),
+            "total_count": total_count,
+            "routed_count": routed_count,
             "cards": cards,
             "scoped_queue": scoped_queue,
             "waiting": waiting,
             "verification": verification,
             "can_verify": can_verify,
             "queue_view": "verification=true" if verification else "waiting=true" if waiting else "",
+            "page": page, "last_page": last_page,
+            "previous_page": queue_page_url(category, page - 1, waiting=waiting, verification=verification) if page > 1 else "",
+            "next_page": queue_page_url(category, page + 1, waiting=waiting, verification=verification) if page < last_page else "",
             "has_waiting": waiting or session.scalar(select(Report.id).where(
                 report_scope(reviewer), Report.status == "needs_information"
             ).limit(1)) is not None,
@@ -340,7 +375,7 @@ def staff_queue(
             if staff_can(reviewer, "confirm_critical") else set(),
             "categories": {
                 code: names.get(code, code.capitalize())
-                for code in reports_by_category
+                for code in categories
             } if not scoped_queue else {},
             "category": category,
         },

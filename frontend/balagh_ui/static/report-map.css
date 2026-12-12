@@ -1,0 +1,10 @@
+.report-map {
+  min-height: 24rem;
+  height: min(62vh, 38rem);
+  margin-block: 1rem;
+  border: 1px solid #c6d6ce;
+  border-radius: .75rem;
+  background: #edf3ef;
+  z-index: 0;
+}
+.map-tiles-toggle { margin-block-start: .5rem; }

@@ -65,6 +65,8 @@ def settings(sessions):
         app_base_url="",
         knowledge_base_enabled=False,
         pilot_workflow_enabled=False,
+        map_tile_url="",
+        analytics_database_url="",
         telegram_webhook_secret=WEBHOOK_SECRET,
         telegram_test_chat_ids=str(CHAT_ID),
     )

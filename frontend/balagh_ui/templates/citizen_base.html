@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}بلاغ{% endblock %}</title>
   <link rel="stylesheet" href="/static/staff.css?v=7">
+  {% block extra_head %}{% endblock %}
 </head>
 <body>
   <main class="workspace-main">
     {% if viewer %}
     <nav class="category-filter" aria-label="روابط حساب المواطن">
       <a href="/citizen/reports">بلاغاتي</a>
+      <a href="/citizen/map"{% if request.url.path == '/citizen/map' %} aria-current="page"{% endif %}>خريطة بلاغاتي</a>
       <form action="/citizen/logout" method="post">
         <input name="csrf_token" type="hidden" value="{{ viewer.csrf_token }}">
         <button class="quiet-button" type="submit">تسجيل الخروج</button>

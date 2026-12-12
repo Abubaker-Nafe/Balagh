@@ -110,6 +110,8 @@ finally:
 
 The checks use fixture Telegram delivery and provider responses. They cover intake, evidence access, policy conditions, stale decisions, duplicate review, and worker recovery.
 
+Set `BALAGH_RUN_CAPACITY=1` before running the disposable database checks to include the pilot measurements in `tests/test_pilot_capacity.py`. They time synthetic webhook confirmations, citizen reads, staff queue reads, Knowledge Base retrieval, and read-only analytics. Record these observations separately from live provider and hosted acceptance.
+
 ## Unified local instance
 
 Open [the staff dashboard](http://127.0.0.1:8000/staff) and use the configured `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD`. Chrome and the dedicated Telegram bot use the same API, worker image, and private `balagh` schema in Supabase. Cloudflare forwards the bot webhook to the local API. Leave the PC, Docker, and tunnel running for Telegram testing.
@@ -150,6 +152,16 @@ To create a category as Administrator, go to [Add category](http://127.0.0.1:800
 8. To test duplicates, submit two fresh synthetic reports with the same category, description, and pin. In Chrome, open the second report after triage finishes. Choose **Start review**, then **Link and close duplicate** under **Possible duplicates**. Expect the secondary report in **History**, an audit entry, a citizen notification, and the earlier report in its prior state. A report submitted after a verified repair should remain a separate incident.
 9. On a synthetic report with a finished analysis, sign in as Admin or the matching Head and click **Request re-analysis** in **Triage suggestions**. Expect a new version with **Analysis processing** and **Earlier analyses**. The status and official values remain the same until a staff decision. Inspect **Audit** for the staff request and any earlier Apply or Dismiss decision. While a run is active, another request is rejected. An Employee has no re-analysis action.
 10. Open [Workload](http://127.0.0.1:8000/staff/workload) as Admin or Head. Filter by UTC submission dates, category and status. Check counts, recorded review and resolution times, and target rates. Choose **This week** or **This month** to update the range, then **Download reports CSV** or **Download management PDF**. Confirm the files match the filters. Use **Download report PDF** on a matching report. Admin gets municipal totals, Head gets their department, and Employee export requests receive HTTP 403.
+11. In **Workload**, confirm the reassignment, citizen feedback, and processing panels follow the same filters. Open **Show reports on map** and select a pin to reach its report. A Roads Head sees authorized Roads pins and cells. A citizen opens **خريطة بلاغاتي** from their HTTPS report site and sees only their own pins.
+12. Open [Audit log](http://127.0.0.1:8000/staff/audit) as Admin or Head. Filter by UTC event date or enter the number from a report reference. Download **Audit CSV**. Admin can include municipal settings. Heads see department-scoped report events. Open a report to read its full authorized timeline.
+
+### Map tiles and Analytics Agent
+
+Report pins and hotspots render with the bundled Leaflet library. To enable street tiles, set an approved OpenStreetMap-compatible `MAP_TILE_URL` with the `{z}`, `{x}`, and `{y}` placeholders and a `MAP_TILE_ATTRIBUTION` label. Clicking **Show street map** loads tiles for the visible area. [Leaflet documentation](https://leafletjs.com/download.html) · [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/)
+
+The Analytics Agent requires a dedicated PostgreSQL login role for the same database and schema as the app. With approved database access, provision a role with no inherited roles or write privileges and grant the column-level permissions in [analytics_db.py](backend/balagh/analytics_db.py). Store its connection URI as `ANALYTICS_DATABASE_URL` in `.env`. The Analytics page shows its setup status until the connection is configured.
+
+As Admin or Head, open [Analytics](http://127.0.0.1:8000/staff/analytics). Ask `Which department has the most overdue reports?` or `Which areas have the most water complaints?`. Check the data source, dates, filters, definition, and numeric rows. A request to delete reports is refused and recorded in the audit. Employees receive HTTP 403. The agent uses a fixed set of reporting tools and answers only supported question types.
 
 ## Historical preview fixtures
 

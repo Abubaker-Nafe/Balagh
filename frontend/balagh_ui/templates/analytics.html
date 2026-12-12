@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Analytics · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Analytics</h1></header>
+{% if available %}
+<form method="post" action="/staff/analytics" class="panel detail-panel">
+  <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+  <div class="form-field">
+    <label for="analytics-question">Question</label>
+    <input id="analytics-question" name="question" value="{{ form.question|default('') }}" maxlength="500"
+           placeholder="Which department has the most overdue reports?" dir="auto" required>
+  </div>
+  <div class="history-filter-fields">
+    <div class="form-field"><label>Submitted from (UTC) <input name="date_from" type="date" value="{{ form.date_from or '' }}"></label></div>
+    <div class="form-field"><label>Submitted through (UTC) <input name="date_to" type="date" value="{{ form.date_to or '' }}"></label></div>
+    <div class="form-field"><label>Category
+      <select name="category">
+        <option value="">Any category mentioned in the question</option>
+        {% for category in categories %}<option value="{{ category.code }}"{% if category.code == form.category %} selected{% endif %}>{{ category.name }}</option>{% endfor %}
+      </select>
+    </label></div>
+    <div class="form-field"><label>Status
+      <select name="status">
+        <option value="">All statuses</option>
+        {% for status, label in report_status_labels.items() %}<option value="{{ status }}"{% if status == form.status %} selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </label></div>
+    {% if reviewer.role == "admin" %}
+    <div class="form-field"><label>Department
+      <select name="department_id">
+        <option value="0">All departments</option>
+        {% for department in departments %}<option value="{{ department.id }}"{% if department.id == form.department_id %} selected{% endif %}>{{ department.name }}</option>{% endfor %}
+      </select>
+    </label></div>
+    {% endif %}
+  </div>
+  <p class="field-caption">Ask about report volume, workload, overdue reports, hotspots, categories, or feedback. Leave both dates blank to use a period in your question or the last 30 days.</p>
+  <button class="primary-button" type="submit">Ask analytics</button>
+</form>
+{% else %}
+<p class="panel detail-panel">The read-only analytics connection is awaiting setup. <a href="/staff/workload">Open Workload</a> for operational metrics.</p>
+{% endif %}
+{% if outcome %}
+<section class="panel detail-panel" aria-live="polite">
+  {% if outcome.answer %}
+  {% set answer = outcome.answer %}
+  <h2>{{ outcome.message }}</h2>
+  <p>{{ answer.definition }}</p>
+  <dl class="report-meta">
+    <div><dt>Submitted (UTC)</dt><dd>{{ answer.date_range.from }} through {{ answer.date_range.to }}</dd></div>
+    <div><dt>Data source</dt><dd>{{ answer.data_source }}</dd></div>
+    <div><dt>Department</dt><dd>{% if reviewer.role == "head" %}Your department{% elif answer.filters.department_id %}Department {{ answer.filters.department_id }}{% else %}All municipal departments{% endif %}</dd></div>
+    <div><dt>Category and status</dt><dd>{{ answer.filters.category or 'All categories' }} · {{ report_status_labels.get(answer.filters.status, 'All statuses') }}</dd></div>
+    {% if answer.comparison %}<div><dt>Comparison period (UTC)</dt><dd>{{ answer.comparison.from }} through {{ answer.comparison.to }}</dd></div>{% endif %}
+  </dl>
+  {% if answer.summary %}
+  <dl class="report-meta">
+    {% for metric, value in answer.summary.items() %}<div><dt>{{ metric }}</dt><dd>{{ value if value is not none else 'Unavailable' }}</dd></div>{% endfor %}
+  </dl>
+  {% endif %}
+  {% if answer.rows %}
+  <div class="workload-table">
+    <table><thead><tr>{% for column in answer.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in answer.rows %}<tr>{% for cell in row %}<td>{{ cell if cell is not none else 'Unavailable' }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
+  </div>
+  {% else %}<p>No matching rows for this selection.</p>{% endif %}
+  <ul>{% for limitation in answer.limitations %}<li>{{ limitation }}</li>{% endfor %}</ul>
+  {% else %}<p>{{ outcome.message }}</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

@@ -6,7 +6,7 @@
   <dl class="queue-metrics" aria-label="Reports in this view">
     <div class="metric">
       <dt>{{ "Resolved reports" if verification else "Waiting reports" if waiting else "Active reports" }}</dt>
-      <dd>{{ reports|length }}</dd>
+      <dd>{{ total_count }}</dd>
     </div>
     {% if reviewer.role != "employee" %}
     <div class="metric">
@@ -15,7 +15,7 @@
     </div>
     <div class="metric">
       <dt>Awaiting assignment</dt>
-      <dd>{{ reports|length - routed_count }}</dd>
+      <dd>{{ total_count - routed_count }}</dd>
     </div>
     {% endif %}
   </dl>
@@ -85,10 +85,20 @@
       </li>
       {% endfor %}
     </ul>
+    {% if card.truncated %}
+    <footer class="queue-pages"><a href="/staff?category={{ card.code }}{{ '&' ~ queue_view if queue_view else '' }}">View all {{ card.title }} reports</a></footer>
+    {% endif %}
     {% else %}
     <p class="queue-empty">{{ "No reports awaiting verification." if verification else "No reports waiting for information." if waiting else "No active reports in this view." }}</p>
     {% endif %}
   </section>
   {% endfor %}
 </div>
+{% if last_page > 1 %}
+<nav class="report-nav queue-pages" aria-label="Report queue pages">
+  {% if previous_page %}<a href="{{ previous_page }}">Previous page</a>{% endif %}
+  <span>Page {{ page }} of {{ last_page }}</span>
+  {% if next_page %}<a href="{{ next_page }}">Next page</a>{% endif %}
+</nav>
+{% endif %}
 {% endblock %}

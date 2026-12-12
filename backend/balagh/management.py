@@ -48,7 +48,7 @@ def reporting_window(filters: ReportFilters, reviewer: StaffUser, today: date) -
         raise HTTPException(status_code=422, detail="The start date must be on or before the end date.")
     if filters.status and filters.status not in REPORT_STATUS_LABELS:
         raise HTTPException(status_code=422, detail="Choose a valid report status.")
-    if filters.department_id and reviewer.role == "head" and filters.department_id != reviewer.department_id:
+    if filters.department_id and reviewer.role in ("head", "employee") and filters.department_id != reviewer.department_id:
         raise HTTPException(status_code=403, detail="Choose your own department.")
     return ReportingWindow(first_day, last_day, filters)
 
@@ -155,7 +155,7 @@ def management_metrics(session, conditions, now):
     ).one()
 
 
-def report_volume(session, conditions):
+def report_volume(session, conditions, *, limit: int | None = None):
     department = func.coalesce(Department.name, "Unassigned department")
     category = func.coalesce(ReportCategory.name, Report.category)
     return session.execute(
@@ -166,6 +166,7 @@ def report_volume(session, conditions):
         .where(*conditions)
         .group_by(department, category, Report.status)
         .order_by(department, category, Report.status)
+        .limit(limit)
     ).all()
 
 

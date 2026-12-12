@@ -1,0 +1,5 @@
+<div id="report-map" class="report-map" dir="ltr" role="region" aria-label="{{ 'مواقع البلاغات' if citizen_map else 'Report locations and hotspots' }}"></div>
+<script type="application/json" id="report-map-data">{{ map | tojson }}</script>
+{% if map.tiles.url %}
+<button class="secondary-button map-tiles-toggle" id="map-show-tiles" type="button" hidden>{{ "عرض خريطة الشوارع" if citizen_map else "Show street map" }}</button>
+{% endif %}

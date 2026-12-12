@@ -1,0 +1,49 @@
+const mapElement = document.querySelector("#report-map");
+const mapData = document.querySelector("#report-map-data");
+if (mapElement && mapData && window.L) {
+  const data = JSON.parse(mapData.textContent);
+  const reportMap = L.map(mapElement, {scrollWheelZoom: false});
+  const points = data.pins.map(pin => [pin.lat, pin.lon]);
+  reportMap.fitBounds(points, {padding: [28, 28], maxZoom: 15});
+
+  const cellColor = "#147a62";
+  const maxCellCount = Math.max(1, ...data.hotspots.map(cell => cell.reports));
+  for (const cell of data.hotspots) {
+    L.rectangle([
+      [cell.south, cell.west],
+      [cell.south + data.cell_size, cell.west + data.cell_size],
+    ], {color: cellColor, weight: 1, fillOpacity: 0.12 + 0.46 * cell.reports / maxCellCount})
+      .bindTooltip(String(cell.reports))
+      .addTo(reportMap);
+  }
+  for (const pin of data.pins) {
+    const href = document.createElement("a");
+    href.href = data.report_path + pin.id;
+    href.textContent = "BLG-" + String(pin.id).padStart(6, "0");
+    L.marker([pin.lat, pin.lon], {title: href.textContent, alt: href.textContent})
+      .bindPopup(href)
+      .addTo(reportMap);
+  }
+
+  const tileButton = document.querySelector("#map-show-tiles");
+  if (tileButton) {
+    tileButton.hidden = false;
+    tileButton.addEventListener("click", () => {
+      const attribution = document.createElement("span");
+      if (data.tiles.origin === "https://tile.openstreetmap.org") {
+        const license = document.createElement("a");
+        license.href = "https://www.openstreetmap.org/copyright";
+        license.textContent = "© OpenStreetMap contributors";
+        attribution.append(license);
+      } else {
+        attribution.textContent = data.tiles.attribution;
+      }
+      L.tileLayer(data.tiles.url, {
+        maxZoom: 19,
+        attribution: attribution.innerHTML,
+        referrerPolicy: "strict-origin-when-cross-origin",
+      }).addTo(reportMap);
+      tileButton.hidden = true;
+    }, {once: true});
+  }
+}

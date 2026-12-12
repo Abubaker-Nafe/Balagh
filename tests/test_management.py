@@ -1,4 +1,6 @@
 import csv
+import json
+import re
 from datetime import UTC, datetime, timedelta
 from io import BytesIO, StringIO
 
@@ -6,7 +8,14 @@ import pytest
 from pypdf import PdfReader
 from sqlalchemy import select
 
-from balagh.models import Report, ReportEvent, StaffUser
+from balagh.models import (
+    CitizenFeedback,
+    MunicipalAudit,
+    Report,
+    ReportEvent,
+    StaffUser,
+    TelegramJob,
+)
 from test_staff import seed_staff, sign_in
 from test_triage import submit_report
 
@@ -93,3 +102,82 @@ def test_management_measures_working_time_compliance_and_scoped_export(client, c
     assert client.get("/staff/workload").status_code == 403
     assert client.get("/staff/workload.pdf").status_code == 403
     assert client.get(f"/staff/reports/{roads_id}/summary.pdf").status_code == 403
+
+
+def test_workload_operating_metrics_maps_and_audit_enforce_report_scope(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    roads_id = submit_report(chat, sessions, category="roads", pilot=True)
+    water_id = submit_report(chat, sessions, pilot=True)
+    now = datetime.now(UTC)
+    with sessions.begin() as session:
+        staff = session.scalars(select(StaffUser)).one()
+        actor_id = staff.id
+        roads, water = session.get_one(Report, roads_id), session.get_one(Report, water_id)
+        roads_department, water_department = roads.provisional_department_id, water.provisional_department_id
+        roads.latitude, roads.longitude = 31.5311, 35.0951
+        water.latitude, water.longitude = 31.5314, 35.0954
+        session.add_all([
+            ReportEvent(report_id=roads_id, actor_id=actor_id, action="routed", new_department_id=roads_department),
+            ReportEvent(report_id=roads_id, actor_id=actor_id, action="triage_accepted",
+                        previous_department_id=water_department, new_department_id=roads_department),
+            ReportEvent(report_id=roads_id, action="info_provided", actor_citizen_id=roads.citizen_id,
+                        reason="PRIVATE TEST CONTACT", previous_status="needs_information", new_status="submitted"),
+            ReportEvent(report_id=water_id, actor_id=actor_id, action="triage_dismissed"),
+            MunicipalAudit(municipality_id=staff.municipality_id, actor_id=actor_id, action="category_updated",
+                           subject_id=1, before={}, after={"private_setting": "PRIVATE TEST CONFIG"}),
+            CitizenFeedback(report_id=roads_id, citizen_id=roads.citizen_id, rating=5, comment="Quick repair. PRIVATE TEST CONTACT"),
+            CitizenFeedback(report_id=water_id, citizen_id=water.citizen_id, rating=1, comment="Delay."),
+        ])
+        job = session.scalar(select(TelegramJob).where(TelegramJob.report_id == roads_id, TelegramJob.kind == "triage"))
+        job.state = "sent"
+        job.payload = {"triage_progress": {"stages": {
+            "evidence": {
+                "state": "succeeded", "started_at": now.isoformat(), "finished_at": (now + timedelta(seconds=2)).isoformat(),
+            },
+            "priority": {
+                "state": "failed", "started_at": now.isoformat(), "finished_at": (now + timedelta(seconds=1)).isoformat(),
+            },
+        }}}
+    page = client.get("/staff/workload")
+    assert page.status_code == 200
+    for expected in ("50.0% (1/2) changed", "3.00 / 5", "Evidence extraction", "2.00 s", "1 applied", "1 dismissed"):
+        assert expected in page.text
+    assert "PRIVATE TEST" not in page.text
+    mapa = client.get("/staff/map")
+    assert mapa.status_code == 200
+    data = json.loads(re.search(r'id="report-map-data">(.*?)</script>', mapa.text, re.DOTALL)[1])
+    assert {pin["id"] for pin in data["pins"]} == {roads_id, water_id}
+    assert data["hotspots"] == [{"south": 31.53, "west": 35.095, "reports": 2}]
+    assert not data["tiles"]["url"]
+    assert client.get("/static/vendor/leaflet/leaflet.js").status_code == 200
+    assert client.get("/api/v1/reports/export.csv?category=roads").status_code == 200
+    assert client.get(f"/api/v1/reports/{roads_id}/pdf").status_code == 200
+    assert client.get("/staff/audit?report_id=").status_code == 200
+    admin_events = client.get("/api/v1/admin/audit-logs").json()["events"]
+    assert {row["source"] for row in admin_events} == {"report", "configuration"}
+    assert all("PRIVATE TEST" not in str(row) for row in admin_events)
+
+    with sessions.begin() as session:
+        staff = session.get_one(StaffUser, actor_id)
+        staff.role, staff.department_id = "head", roads_department
+    map_response = client.get("/staff/map")
+    data = json.loads(re.search(r'id="report-map-data">(.*?)</script>', map_response.text, re.DOTALL)[1])
+    assert [pin["id"] for pin in data["pins"]] == [roads_id]
+    assert data["hotspots"][0]["reports"] == 1
+    assert client.get(f"/staff/map?department_id={water_department}").status_code == 403
+    page = client.get("/staff/workload")
+    assert "5.00 / 5 from 1 responses" in page.text and "0 dismissed" in page.text
+    exported = client.get("/staff/audit.csv")
+    assert exported.status_code == 200
+    assert f"BLG-{roads_id:06d}" in exported.text and f"BLG-{water_id:06d}" not in exported.text
+    assert "PRIVATE TEST" not in exported.text
+    assert client.get(f"/api/v1/staff/audit?report_id={water_id}").status_code == 404
+    assert client.get("/api/v1/admin/audit-logs").status_code == 403
+    with sessions.begin() as session:
+        staff = session.get_one(StaffUser, actor_id)
+        staff.role = "employee"
+        roads = session.get_one(Report, roads_id)
+        roads.department_id, roads.assignee_id = roads_department, staff.id
+    assert f"BLG-{roads_id:06d}" in client.get("/staff/map").text
+    assert client.get("/staff/audit").status_code == 403

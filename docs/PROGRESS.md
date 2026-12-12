@@ -1,14 +1,14 @@
 # Balagh progress
 
-Last updated 2026-12-10. Knowledge ingestion, scoped retrieval and management changes are in the working tree on `main` based on `6b1fc69`. The unified API and worker share image `441bc43c519d`. Supabase remains at revision `0021`. Migrations `0022` and `0023` passed on disposable PostgreSQL and await hosted approval.
+Last updated 2026-12-10. This batch started from a clean `main` at `8bf8a59`. The unified API and worker now share image `b601e4b4c545` and Supabase revision `0021`. Migrations `0022` and `0023` passed on disposable PostgreSQL and await hosted approval.
 
 ## Current checkpoint
 
 - **Phase 5** D1 staff approval and D2 evidence grounding passed automated checks. The unified local D3 stack and live citizen-to-staff request/reply round trip passed. Hosted rehearsal and release acceptance remain open.
-- **Pilot work** Knowledge Base and scoped Q&A passed with synthetic documents and fixture delivery. Management timing, compliance and exports run on the unified instance. Dedicated object storage, broader multimedia and management checks, Analytics Agent, and pilot acceptance remain open.
-- **Regression** 131 tests passed on Windows and 131 in the rebuilt image against disposable pgvector PostgreSQL. The earlier live `0018` → `0021` upgrade preserved existing data. The knowledge migrations have only been run in isolation.
+- **Pilot work** P15 management, maps and audit exports run on 8000. P16 Analytics Agent and P13/P14 Knowledge Base and Q&A passed in isolation. Their live prerequisites are listed in the handoff.
+- **Regression** 138 tests passed on Windows and 138 in the rebuilt image against disposable pgvector PostgreSQL. Five opt-in capacity tests were run separately on Windows and passed. The knowledge migrations have only been run in isolation.
 - **Manual verification** Chrome and Telegram share [the unified local instance](../README.md#unified-local-instance). Test new synthetic reports through the dedicated bot. Automated fixture tests use disposable PostgreSQL and provider overrides. The online host and exact-revision release CI remain pending.
-- **Next** Continue P15 feedback, reassignment, map and operational metrics. Roll out P13/P14 after approved backups, migration and source review. The [SRS verification matrix](UNIFIED_SRS_VERIFICATION.md) records the previous parity review. See [HANDOFF.md](HANDOFF.md) for the current resume checkpoint.
+- **Next** Continue P17 security, accessibility, failure drills, and recovery measurements. Schedule approved P13/P14 and P16 rollout checks as their prerequisites are met. See [HANDOFF.md](HANDOFF.md) for the current resume checkpoint.
 
 | Phase | State | Latest verification |
 | --- | --- | --- |
@@ -32,8 +32,9 @@ Last updated 2026-12-10. Knowledge ingestion, scoped retrieval and management ch
 | P12. Pilot duplicates | In progress | Semantic retries preserve lexical results, and review uses the same eligibility as search. Typed closure and notifications are covered by fixtures. A live pair, a repair recurrence and durable model-versioned embeddings remain. |
 | P13. Municipal Knowledge Base | In progress | FR-55–57 document versioning, administrative lifecycle, parser quarantine, durable ingestion and pgvector indexes passed disposable PostgreSQL checks. Supabase migration and approved municipal content remain pending. |
 | P14. Scoped retrieval and citizen Q&A | In progress | FR-3/58 and E2E-15–18 fixture checks passed for hybrid retrieval, public citations, internal denial, abstention, and draft preservation. The live bot walkthrough requires the approved Knowledge Base rollout. |
-| P15. Management views | In progress | FR-40/43/51, §8.12.1 and §8.12.4 timing, compliance, volume and filtered CSV/PDF passed with synthetic records. Feedback, reassignment reporting, maps, job-health and audit exports remain. |
-| P17. Operational readiness | In progress | Three append-only audit tables and disposable backup restore passed. Release and representative environment checks remain. |
+| P15. Management views | In progress | Scoped reassignment, feedback, processing metrics, map views and audit read/export passed in isolation. Chrome on 8000 verified the management panels, staff map, and audit export. Live citizen map and optional approved tiles remain open. See P10 for broader processing provenance. |
+| P16. Analytics Agent | In progress | FR-52–54 and N-10/11 passed on disposable PostgreSQL with an independent SELECT-only login. Provisioning approval and `ANALYTICS_DATABASE_URL` are needed for live answers on 8000. |
+| P17. Operational readiness | In progress | Five local capacity checks passed. The 10,000-report queue now paginates while preserving totals. Release load, fuller security and accessibility, failure drills, and scheduled recovery checks remain. |
 
 Use **Not started**, **In progress**, **Blocked**, or **Verified**. Keep a phase **In progress** while required checks remain pending. Use **Verified** after all required checks have passed.
 
@@ -236,6 +237,16 @@ Reviewed the original audit, SRS v3.5, the Batch 1–4 walkthroughs and the pres
 | P11 · Positive Critical recommendation | Critical queue/detail indicator and role gates pass. The provider did not return Critical on BLG-000017. | Produce a supported Critical result on a fresh staged incident and check Head/Admin escalation and Employee denial. |
 | P12 · Duplicate closure and Telegram delivery | Eligible candidates, immutable primary linkage, typed secondary closure and notice pass on fixtures. | Submit a same-incident pair, close only the secondary, read the real bot notice, and verify a post-repair recurrence stays separate. |
 | P13/P14 · Municipal source and bot Q&A | Disposable PostgreSQL and the simulated Telegram sender cover scope, publication, citations, abstention and draft resume. | Approve a Supabase backup and rollout of `0022`–`0023`, approve municipal sources, then confirm public and internal-only questions in the test chat. |
+
+## 2026-12-10 management, analytics and capacity batch
+
+- **Resume check.** `main` was clean at `8bf8a59`. Both earlier workload and report PDF edits were present in that commit. Port 8000 was healthy on the previously verified image. The new batch extended Workload without reapplying the earlier report template edit.
+- **P15, FR-40/43/51, §8.11.4, §8.12.1/4, and Table 10.1.** Added scoped reassignment rates, aggregate feedback, checkpointed AI processing metrics, Leaflet staff hotspots and citizen-owned maps. Added filtered audit history and CSV, scoped JSON audit endpoints, and scoped report CSV/PDF endpoints under `/api/v1`. Eight targeted management, pilot workflow and citizen website cases passed on disposable PostgreSQL.
+- **P16, FR-52–54, E2E-19, N-10/11.** Added the seven registered reporting tools. Supported questions select a query and return date range, filters, measurement definition, limitations, and database results. The separate analytics connection checks role privileges and runs bounded read-only transactions. Questions, selected tools and aggregate outcomes are recorded in municipal audit. Four targeted tests passed, including refused write requests, cross-department denial, database write and citizen-column denial, result limits, and expired query budgets.
+- **P17, NFR-1/2/3/5/6.** Added the opt-in disposable capacity suite and SQL-backed queue pagination. `BALAGH_RUN_CAPACITY=1` with `python -B -m pytest -q -s --tb=short -p no:cacheprovider tests/test_pilot_capacity.py` passed five checks, with 12 measured local requests per scenario. Recorded p95 values were 0.047 s for webhook confirmations, 0.018 s for citizen reads, 0.035 s for the staff queue and 0.060 s for retrieval over 10,000 chunks. Analytics at 10,000 reports returned p90 0.070 s. The staff queue response dropped from 9,322,637 to 50,565 bytes on the same seeded workload, with 5,000 Roads and 5,000 Water reports still counted. Capacity checks use synthetic data and fixture providers.
+- **Final regression.** `python -B -m pytest -q --tb=short -p no:cacheprovider` passed 138 tests on Windows and 138 in image `b601e4b4c545`. Both default runs skipped the five opt-in capacity cases, which passed separately. Windows reported the OpenTelemetry deprecation warning and Docker reported a Pydantic field-alias warning. Disposable `alembic upgrade head` and `alembic check`, Ruff, and `git diff --check` passed.
+- **Unified browser and runtime.** Chrome signed in at port 8000 and checked the new Workload panels, interactive staff map, audit report filter, scoped JSON and CSV, the existing per-report PDF for BLG-000017, and the Analytics setup message and 503 gate. Both app services use image `b601e4b4c545` against Supabase revision `0021`. Health returned 200 locally and through the existing tunnel. The registered webhook matched, with no pending updates or recorded error. The prior image is tagged `balagh:rollback-before-management-analytics`.
+- **Live verification still pending.** The citizen map needs a tester with a current Telegram-issued website link. P16 needs the SELECT-only connection. P13/P14 need the approved knowledge migrations and sources. Street tiles await a configured source. The fresh request/reply, multi-photo, positive Critical, and duplicate Telegram walkthroughs remain open.
 
 ## Sign-in photograph
 

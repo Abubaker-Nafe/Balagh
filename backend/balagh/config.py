@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     groq_triage_model: str = "qwen/qwen3.8-27b"
     duplicate_embeddings_enabled: bool = False
     knowledge_base_enabled: bool = False
+    map_tile_url: str = ""
+    map_tile_attribution: str = ""
+    analytics_database_url: SecretStr = SecretStr("")
     pilot_duplicate_lookback_days: int = Field(default=90, ge=1, le=365)
     pilot_duplicate_radius_meters: int = Field(default=150, ge=1, le=5000)
 

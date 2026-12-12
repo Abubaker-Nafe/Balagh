@@ -38,7 +38,7 @@ include = ["balagh", "balagh.*", "balagh_ui"]
 namespaces = false
 
 [tool.setuptools.package-data]
-balagh_ui = ["templates/*.html", "static/*.css", "static/*.js", "static/*.webp"]
+balagh_ui = ["templates/*.html", "static/*.css", "static/*.js", "static/*.webp", "static/vendor/leaflet/*", "static/vendor/leaflet/images/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from io import StringIO
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import and_, func, or_, select
 
 from balagh.management import (
@@ -25,17 +25,25 @@ from balagh.models import (
     ReportEvent,
     StaffUser,
 )
+from balagh.operations_metrics import (
+    feedback_metrics,
+    processing_metrics,
+    reassignment_metrics,
+)
 from balagh.permissions import report_scope
 from balagh.report_pdf import report_pdf
 from balagh.staff import (
     DatabaseSession,
     PageReviewer,
+    Reviewer,
     require_action,
     scoped_report,
     templates,
 )
+from balagh.staff_exports import export_file, safe_csv_cell
 
 router = APIRouter(prefix="/staff")
+api_router = APIRouter(prefix="/api/v1/reports")
 FilterQuery = Annotated[ReportFilters, Query()]
 
 
@@ -80,27 +88,14 @@ def workload(request: Request, session: DatabaseSession, reviewer: PageReviewer,
         request, "workload.html", {
             "reviewer": reviewer, "rows": rows, "metrics": management_metrics(session, conditions, now),
             "volume": report_volume(session, conditions), "compliance": compliance, "filters": filters,
+            "reassignments": reassignment_metrics(session, conditions), "feedback": feedback_metrics(session, conditions),
+            "processing": processing_metrics(session, conditions),
             "categories": categories, "departments": departments, "date_from": window.first_day,
             "date_to": window.last_day, "query": window.query_string(),
             "week": reporting_window(week, reviewer, today).query_string(),
             "month": reporting_window(month, reviewer, today).query_string(),
         },
     )
-
-
-def safe_csv_cell(value):
-    if isinstance(value, str) and (
-        value.startswith(("\t", "\r", "\n")) or value.lstrip("\ufeff \t\r\n").startswith(("=", "+", "-", "@"))
-    ):
-        return "'" + value
-    return value
-
-
-def export_file(data: bytes, media_type: str, name: str) -> Response:
-    return Response(data, media_type=media_type, headers={
-        "Content-Disposition": f'attachment; filename="{name}"',
-        "X-Content-Type-Options": "nosniff",
-    })
 
 
 @router.get("/workload.csv")
@@ -145,6 +140,9 @@ def export_management(session: DatabaseSession, reviewer: PageReviewer, filters:
     window = reporting_window(filters, reviewer, now.date())
     conditions = report_conditions(window, reviewer)
     metrics = management_metrics(session, conditions, now)
+    reassignments = reassignment_metrics(session, conditions)
+    feedback = feedback_metrics(session, conditions)
+    processing = processing_metrics(session, conditions)
     department_name = session.scalar(select(Department.name).where(
         Department.id == (reviewer.department_id if reviewer.role == "head" else filters.department_id),
         Department.municipality_id == reviewer.municipality_id,
@@ -169,6 +167,15 @@ def export_management(session: DatabaseSession, reviewer: PageReviewer, filters:
             f"{metrics.resolution_count} closures verified after acceptance",
             f"Average {duration(metrics.resolution_average)} | Median {duration(metrics.resolution_median)}",
             f"On target: {compliance(metrics.resolution_met, metrics.resolution_targets)}",
+        )),
+        ("Reassignments and citizen feedback", (
+            f"Reports reassigned: {compliance(reassignments['reassigned'], reassignments['reports']) if reassignments['reports'] else 'No reports'}",
+            f"Average rating: {feedback['average_rating']} / 5 ({feedback['responses']} responses)"
+            if feedback["responses"] else "No citizen feedback in this selection",
+        )),
+        ("Processing", (
+            f"{processing['jobs']} report jobs | {processing['pending']} pending | {processing['failed']} failed",
+            f"Staff decisions: {processing['applied']} applied, {processing['dismissed']} dismissed",
         )),
         ("Reports by department, category and status", (
             f"{row.department} / {row.category} / {REPORT_STATUS_LABELS[row.status]}: {row.total}"
@@ -217,3 +224,13 @@ def export_report_summary(session: DatabaseSession, reviewer: PageReviewer, repo
     if resolution:
         groups.append(("Resolution note", (resolution,)))
     return export_file(report_pdf(f"Report {report.reference}", groups), "application/pdf", f"{report.reference}.pdf")
+
+
+@api_router.get("/export.csv")
+def export_reports_api(session: DatabaseSession, reviewer: Reviewer, filters: FilterQuery):
+    return export_reports(session, reviewer, filters)
+
+
+@api_router.get("/{report_id}/pdf")
+def export_report_api(session: DatabaseSession, reviewer: Reviewer, report_id: int):
+    return export_report_summary(session, reviewer, report_id)

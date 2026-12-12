@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Report map · Balagh{% endblock %}
+{% block extra_head %}{% include "map_assets.html" %}{% endblock %}
+{% block content %}
+<header class="page-heading">
+  <h1>Report map</h1>
+  {% if staff_can(reviewer, "view_workload") %}<a href="/staff/workload?{{ window.query_string() }}">Workload for this selection</a>{% endif %}
+</header>
+<form method="get" action="/staff/map" class="panel history-filters" aria-label="Filter map by submission date">
+  <div class="history-filter-fields">
+    <label for="map-from">Submitted from (UTC)</label>
+    <input id="map-from" name="date_from" type="date" value="{{ window.first_day }}" required>
+    <label for="map-to">Submitted through (UTC)</label>
+    <input id="map-to" name="date_to" type="date" value="{{ window.last_day }}" required>
+  </div>
+  <input type="hidden" name="category" value="{{ window.filters.category }}">
+  <input type="hidden" name="status" value="{{ window.filters.status }}">
+  <input type="hidden" name="department_id" value="{{ window.filters.department_id }}">
+  <button class="primary-button" type="submit">Apply dates</button>
+  {% if window.filters.category or window.filters.status or window.filters.department_id %}
+  <a href="/staff/map">Clear report filters</a>
+  {% endif %}
+</form>
+{% if pins %}
+<section class="panel detail-panel">
+  <p>Shaded cells count submitted reports with pins in the selected dates and scope. Each cell covers 0.005° of latitude and longitude.</p>
+  {% include "map_panel.html" %}
+  {% if more %}<p>Showing up to 1,000 recent pins. Narrow the dates to see earlier pins.</p>{% endif %}
+</section>
+<div class="category-grid">
+  <section class="panel detail-panel">
+    <h2>Reporting hotspots</h2>
+    <p class="field-caption">Counts reflect reports Balagh received. Reports with a written location alone have no map pin.</p>
+    <div class="workload-table"><table>
+      <thead><tr><th scope="col">Grid corner (south, west)</th><th scope="col">Reports</th></tr></thead>
+      <tbody>{% for cell in hotspots %}
+      <tr><td>{{ "%.3f, %.3f"|format(cell.south, cell.west) }}</td><td>{{ cell.reports }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </section>
+  <section class="panel detail-panel">
+    <h2>Recent report pins</h2>
+    <ul>{% for pin in pins %}
+      <li><a href="/staff/reports/{{ pin.id }}">BLG-{{ "%06d"|format(pin.id) }}</a> · {{ "%.6f, %.6f"|format(pin.lat, pin.lon) }}</li>
+    {% endfor %}</ul>
+  </section>
+</div>
+{% else %}<p class="panel detail-panel">No reports with pins match these filters.</p>{% endif %}
+{% endblock %}

@@ -18,6 +18,8 @@ def staff_can(staff: StaffUser, action: str) -> bool:
         return staff.role in STAFF_ROLES
     if action == "search_knowledge":
         return staff.role in STAFF_ROLES
+    if action == "view_map":
+        return staff.role in STAFF_ROLES or staff.role == "reviewer"
     return False
 
 

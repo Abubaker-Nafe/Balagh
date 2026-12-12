@@ -1,3 +1,4 @@
+import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -91,6 +92,25 @@ def test_expired_link_and_concurrent_exchange(client, settings, sessions):
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         assert sorted(pool.map(lambda _: exchange(), range(2))) == [204, 409]
+
+
+def test_citizen_map_only_includes_signed_in_owner_pins(client, settings, sessions, monkeypatch):
+    assert client.get("/citizen/map", follow_redirects=False).status_code == 303
+    chat = DemoChat(client, sessions, count(1))
+    chat.submit("roads")
+    token = get_link(chat, sessions, settings)
+    with monkeypatch.context() as patch:
+        patch.setattr(conftest, "CHAT_ID", CHAT_ID + 1)
+        chat.submit("water")
+    with sessions() as session:
+        own_id, other_id = session.scalars(select(Report.id).order_by(Report.id)).all()
+    assert client.post(EXCHANGE, headers=HEADERS, json={"token": token}).status_code == 204
+    page = client.get("/citizen/map")
+    assert page.status_code == 200
+    data = json.loads(re.search(r'id="report-map-data">(.*?)</script>', page.text, re.DOTALL)[1])
+    assert [pin["id"] for pin in data["pins"]] == [own_id]
+    assert data["hotspots"] == [] and f"BLG-{other_id:06d}" not in page.text
+    assert page.headers["Cache-Control"] == "no-store"
 
 
 def test_dashboard_scope_public_history_feedback_and_reopening(client, settings, sessions, monkeypatch):

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Audit log · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Audit log</h1></header>
+<form action="/staff/audit" method="get" class="panel history-filters" aria-label="Filter audit events">
+  <div class="history-filter-fields">
+    <div class="form-field"><label>Events from (UTC) <input name="date_from" type="date" value="{{ window.first_day }}" required></label></div>
+    <div class="form-field"><label>Events through (UTC) <input name="date_to" type="date" value="{{ window.last_day }}" required></label></div>
+    <div class="form-field"><label>Report number <input name="report_id" type="text" inputmode="numeric" pattern="[0-9]+" value="{{ filters.report_id or '' }}" placeholder="17"></label></div>
+    {% if reviewer.role == "admin" %}
+    <div class="form-field"><label>Event source
+      <select name="source">
+        {% for value, label in [("all", "All events"), ("reports", "Reports"), ("configuration", "Municipal settings")] %}
+        <option value="{{ value }}"{% if filters.source == value %} selected{% endif %}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label></div>
+    {% endif %}
+  </div>
+  <button class="primary-button" type="submit">Apply filters</button>
+  <a href="/staff/audit.csv?{{ download }}">Download audit CSV</a>
+</form>
+<section class="panel detail-panel">
+  {% if rows %}
+  <div class="workload-table">
+    <table>
+      <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Subject</th><th scope="col">Event</th><th scope="col">Actor</th></tr></thead>
+      <tbody>{% for event in rows %}
+        <tr>
+          <td>{{ event.created_at.strftime("%d %b %Y, %H:%M") }}</td>
+          <td>{% if event.source == "report" %}<a href="/staff/reports/{{ event.subject_id }}">BLG-{{ "%06d"|format(event.subject_id) }}</a>{% else %}Municipal settings · {{ event.subject_id }}{% endif %}</td>
+          <td>{{ event.action|replace("_", " ")|capitalize }}
+          {% if event.new_status %}<small>{{ report_status_labels.get(event.previous_status, "New report") }} → {{ report_status_labels.get(event.new_status, event.new_status) }}</small>{% endif %}</td>
+          <td>{{ event.actor }}</td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  {% if previous or next %}
+  <nav class="report-nav" aria-label="Audit log pages">
+    {% if previous %}<a href="/staff/audit?{{ previous }}">Newer events</a>{% endif %}
+    {% if next %}<a href="/staff/audit?{{ next }}">Earlier events</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}<p>No audit events match these filters.</p>{% endif %}
+</section>
+{% endblock %}
