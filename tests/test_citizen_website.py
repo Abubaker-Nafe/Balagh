@@ -15,6 +15,7 @@ from balagh.models import (
     Report,
     ReportEvent,
     TelegramJob,
+    TriageAnalysis,
     WebsiteLoginToken,
 )
 from balagh.report_workflow import record_transition
@@ -125,15 +126,37 @@ def test_dashboard_scope_public_history_feedback_and_reopening(client, settings,
         report, foreign = session.scalars(select(Report).order_by(Report.id)).all()
         own_id, foreign_id = report.id, foreign.id
         session.add(ReportEvent(report_id=own_id, action="internal_note", reason="private fixture note"))
+        triage = session.scalars(select(TelegramJob).where(
+            TelegramJob.report_id == own_id, TelegramJob.kind == "triage",
+        )).one()
+        triage.state = "sent"
+        session.add(TriageAnalysis(
+            job_id=triage.id, report_version=report.version,
+            observations=[], review_reason="private fixture AI review",
+        ))
         record_transition(session, report, "resolved", datetime.now(UTC),
                           action="resolution_submitted", reason="Fixed the synthetic curb.")
     assert client.post(EXCHANGE, headers=HEADERS, json={"token": own}).status_code == 204
     queue = client.get("/citizen/reports")
     assert f"BLG-{own_id:06d}" in queue.text and f"BLG-{foreign_id:06d}" not in queue.text
-    assert client.get(f"/citizen/reports/{foreign_id}").status_code == 404
+    foreign_page = client.get(f"/citizen/reports/{foreign_id}")
+    absent_page = client.get(f"/citizen/reports/{foreign_id + 10000}")
+    assert foreign_page.status_code == absent_page.status_code == 404
+    assert foreign_page.json() == absent_page.json() == {"detail": "Report not found."}
     path = f"/citizen/reports/{own_id}"
     detail = client.get(path)
     assert "Fixed the synthetic curb." in detail.text and "private fixture note" not in detail.text
+    assert "private fixture AI review" not in detail.text
+    staff_report = f"/staff/reports/{own_id}"
+    for private_path in (staff_report, f"/api/v1/reports/{own_id}/pdf", f"/api/v1/staff/audit?report_id={own_id}"):
+        denied = client.get(private_path, follow_redirects=False)
+        assert denied.status_code == 403
+        assert denied.json() == {"detail": "Staff access is required."}
+        assert denied.headers["Cache-Control"] == "no-store"
+    assert client.post(staff_report + "/notes", data={
+        "csrf_token": csrf(detail), "note": "Attempted citizen note",
+    }).status_code == 403
+    assert client.get("/staff/login").status_code == 200
     data = {"csrf_token": csrf(detail), "rating": 4, "comment": "Synthetic feedback"}
     assert client.post(path + "/feedback", headers=HEADERS, data={**data, "csrf_token": "false"}).status_code == 403
     assert client.post(f"/citizen/reports/{foreign_id}/feedback", headers=HEADERS, data=data).status_code == 404

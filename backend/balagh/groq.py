@@ -3,16 +3,33 @@ from typing import Any
 import httpx
 
 from balagh.jobs import JobError
+from balagh.provider_usage import GroqUsage, ProviderOperation
 
 
 class GroqClient:
-    def __init__(self, api_key: str, client: httpx.Client) -> None:
+    def __init__(
+        self, api_key: str, client: httpx.Client, usage: GroqUsage | None = None,
+    ) -> None:
         self._client = client
         self._api_key = api_key.strip()
+        self._usage = usage
 
-    def post(self, endpoint: str, **request: Any) -> dict:
+    def post(
+        self, endpoint: str, *, operation: ProviderOperation, model: str, **request: Any,
+    ) -> dict:
         if not self._api_key:
             raise JobError("Groq API key is missing", retryable=False)
+        if self._usage is None:
+            return self._post(endpoint, **request)
+        request_id = self._usage.reserve(operation, model)
+        body = None
+        try:
+            body = self._post(endpoint, **request)
+            return body
+        finally:
+            self._usage.finish(request_id, operation, model, body)
+
+    def _post(self, endpoint: str, **request: Any) -> dict:
         try:
             response = self._client.post(
                 f"https://api.groq.com/openai/v1/{endpoint}",
@@ -40,10 +57,12 @@ class GroqClient:
             raise JobError("Groq returned an invalid response")
         return body
 
-    def complete(self, payload: dict) -> str | None:
+    def complete(self, payload: dict, *, operation: ProviderOperation = "triage") -> str | None:
         if payload["model"] == "qwen/qwen3.8-27b":
             payload = {**payload, "reasoning_effort": "none"}
-        response = self.post("chat/completions", json=payload)
+        response = self.post(
+            "chat/completions", operation=operation, model=payload["model"], json=payload,
+        )
         try:
             choice = response["choices"][0]
             content = (

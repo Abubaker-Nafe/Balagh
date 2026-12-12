@@ -1,11 +1,14 @@
 from datetime import UTC, datetime
+from itertools import count
 from uuid import uuid4
 
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
+from balagh.config import Settings
 from balagh.models import (
     CitizenAccount,
     Draft,
@@ -16,6 +19,8 @@ from balagh.models import (
     TelegramJob,
     TriageAnalysis,
 )
+from balagh.web import create_app
+from conftest import CHAT_ID, WEBHOOK_SECRET, DemoChat
 
 
 def test_knowledge_upgrade_preserves_pilot_settings(database_engine):
@@ -29,6 +34,29 @@ def test_knowledge_upgrade_preserves_pilot_settings(database_engine):
         assert connection.scalar(text("SELECT review_hours FROM report_categories WHERE code = 'roads'")) == 27
         assert connection.scalar(text("SELECT count(*) FROM knowledge_ingestion_jobs")) == 0
         assert connection.scalar(text("SELECT count(*) FROM knowledge_conversations")) == 0
+        assert connection.scalar(text("SELECT count(*) FROM provider_requests")) == 0
+        assert connection.scalar(text("SELECT count(*) FROM report_embeddings")) == 0
+
+
+def test_new_runtime_accepts_telegram_on_0021_with_optional_features_disabled(database_engine):
+    with database_engine.connect() as connection:
+        config = Config("alembic.ini")
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0021")
+    settings = Settings(
+        _env_file=None, database_url=database_engine.url.render_as_string(hide_password=False),
+        staff_session_secret="old-schema-synthetic-session-secret",
+        telegram_webhook_secret=WEBHOOK_SECRET, telegram_test_chat_ids=str(CHAT_ID),
+        groq_usage_enabled=False, report_embedding_cache_enabled=False, knowledge_base_enabled=False,
+    )
+    sessions = sessionmaker(database_engine)
+    with TestClient(create_app(settings)) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/staff/provider-usage").status_code == 404
+        chat = DemoChat(client, sessions, count(100))
+        chat.submit("roads")
+    with sessions() as session:
+        assert session.scalars(select(Report)).one().category == "roads"
 
 
 def test_upgrade_from_0005_keeps_reports_drafts_jobs_and_approval_history(database_engine):

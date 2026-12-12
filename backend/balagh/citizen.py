@@ -24,10 +24,10 @@ from balagh.report_workflow import (
     request_reopening,
 )
 from balagh.staff import DatabaseSession, templates
-from balagh.website_links import token_hash
+from balagh.website_links import CITIZEN_COOKIE, find_citizen_session, token_hash
 
 router = APIRouter()
-COOKIE = "__Host-balagh_citizen"
+COOKIE = CITIZEN_COOKIE
 SESSION_LIFETIME = timedelta(hours=8)
 PUBLIC_REASON_EVENTS = {
     "info_requested", "info_provided", "location_requested", "resolution_submitted",
@@ -54,19 +54,7 @@ def require_website(request: Request, *, write: bool = False) -> None:
 
 
 def citizen_session(request: Request, session: DatabaseSession) -> CitizenWebSession | None:
-    credential = request.cookies.get(COOKIE, "")
-    if len(credential) != 43:
-        return None
-    return session.scalar(
-        select(CitizenWebSession)
-        .join(CitizenAccount)
-        .where(
-            CitizenWebSession.token_hash == token_hash(credential),
-            CitizenWebSession.expires_at > datetime.now(UTC),
-            CitizenWebSession.revoked_at.is_(None),
-            CitizenAccount.blocked.is_(False),
-        )
-    )
+    return find_citizen_session(session, request.cookies.get(COOKIE, ""), datetime.now(UTC))
 
 
 def citizen_write(request: Request, session: DatabaseSession, csrf_token: str) -> CitizenWebSession:

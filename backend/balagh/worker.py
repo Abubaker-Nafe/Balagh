@@ -28,15 +28,18 @@ from balagh.models import (
     TelegramDeliveryAttempt,
     TelegramJob,
 )
+from balagh.provider_usage import GroqUsage, provider_municipality
 from balagh.report_workflow import expire_next_information_request
 from balagh.telegram import TelegramClient
 from balagh.triage.checkpoints import TriageCheckpoints
 from balagh.triage.embeddings import (
     EMBEDDING_MODEL,
+    EMBEDDING_MODEL_VERSION,
     EmbeddingProvider,
     FastEmbedProvider,
 )
 from balagh.triage.evidence import GroqEvidenceProvider
+from balagh.triage.report_embeddings import ReportEmbeddingCache
 from balagh.triage.store import prepare_triage, save_triage
 from balagh.triage.workflow import TriageResult, TriageWorkflow
 from balagh.website_links import WebsiteLinks
@@ -169,10 +172,12 @@ def finish_claim(
     result: str | TriageResult | None = None,
     *,
     message_id: int | None = None,
-) -> None:
+) -> str | None:
     job = claimed_job(session, claim)
-    if job is not None:
-        finish_job(session, job, now, error, result, message_id=message_id)
+    if job is None:
+        return None
+    finish_job(session, job, now, error, result, message_id=message_id)
+    return job.state
 
 
 def process_media(
@@ -191,7 +196,9 @@ def process_media(
             raise JobError("Report photo is missing", retryable=False)
         jpeg = photo.jpeg_bytes
         file_id = photo.telegram_file_id
-        pilot = session.scalar(select(Report.pilot_workflow).where(Report.id == claim.report_id))
+        pilot, municipality_id = session.execute(
+            select(Report.pilot_workflow, Report.municipality_id).where(Report.id == claim.report_id)
+        ).one()
     if jpeg is None:
         if not file_id:
             raise JobError("Telegram photo is missing", retryable=False)
@@ -204,7 +211,8 @@ def process_media(
             photo = session.get_one(ReportPhoto, photo_key)
             photo.jpeg_bytes = jpeg
             photo.telegram_file_id = None
-    return media.provider.observe(jpeg)
+    with provider_municipality(municipality_id):
+        return media.provider.observe(jpeg)
 
 
 def deliver_next(
@@ -268,7 +276,8 @@ def deliver_next(
                 sessions, claim, report_input.report.version,
                 can_retry=claim.attempts < MAX_ATTEMPTS, lease_duration=LEASE_DURATION,
             )
-            result = triage.run(report_input, checkpoints)
+            with provider_municipality(report_input.report.municipality_id):
+                result = triage.run(report_input, checkpoints)
         elif media is not None:
             result = process_media(sessions, claim, media)
         else:
@@ -276,7 +285,11 @@ def deliver_next(
     except JobError as exc:
         error = exc
     with sessions.begin() as session:
-        finish_claim(session, claim, datetime.now(UTC), error, result, message_id=message_id)
+        state = finish_claim(session, claim, datetime.now(UTC), error, result, message_id=message_id)
+    logger.info(
+        "Telegram job_id=%s kind=%s attempt=%s state=%s",
+        claim.job_id, claim.kind, claim.attempts, state or "stale",
+    )
     return True
 
 
@@ -290,22 +303,30 @@ def main() -> None:
         )
 
     logging.basicConfig(level=logging.WARNING)
+    logger.setLevel(logging.INFO)
     embeddings = FastEmbedProvider() if (
         settings.duplicate_embeddings_enabled or settings.knowledge_base_enabled
     ) else None
     engine = open_database(settings.database_url, settings.database_schema)
     sessions = sessionmaker(engine)
+    usage = GroqUsage(sessions, settings) if settings.groq_usage_enabled else None
+    report_embeddings = (
+        ReportEmbeddingCache(sessions, embeddings, EMBEDDING_MODEL_VERSION)
+        if settings.report_embedding_cache_enabled and embeddings is not None else None
+    )
     try:
         with httpx.Client(timeout=10) as client:
             telegram = TelegramClient(token, client)
             media = MediaProcessor(
-                telegram, GroqMediaProvider(settings, client), settings.pilot_image_max_bytes
+                telegram, GroqMediaProvider(settings, client, usage), settings.pilot_image_max_bytes,
             )
-            groq = GroqClient(settings.groq_api_key.get_secret_value(), client)
+            groq = GroqClient(settings.groq_api_key.get_secret_value(), client, usage)
             triage = TriageWorkflow(
                 GroqEvidenceProvider(groq, settings.groq_triage_model),
                 embeddings if settings.duplicate_embeddings_enabled else None,
-                evidence_model=settings.groq_triage_model, embedding_model=EMBEDDING_MODEL,
+                evidence_model=settings.groq_triage_model,
+                embedding_model=EMBEDDING_MODEL_VERSION if report_embeddings else EMBEDDING_MODEL,
+                report_embeddings=report_embeddings,
             )
             while True:
                 try:
@@ -316,7 +337,7 @@ def main() -> None:
                         pilot_radius_meters=settings.pilot_duplicate_radius_meters,
                     )
                     if settings.knowledge_base_enabled and embeddings is not None:
-                        handled = ingest_next(sessions, embeddings) or handled
+                        handled = ingest_next(sessions, embeddings, report_embeddings=report_embeddings) or handled
                     if not handled:
                         time.sleep(0.5)
                 except DBAPIError:

@@ -33,6 +33,7 @@ from balagh.triage.evidence import (
     report_excerpts,
     verify_observations,
 )
+from balagh.triage.report_embeddings import ReportEmbeddingCache
 
 logger = logging.getLogger(__name__)
 
@@ -185,11 +186,13 @@ class TriageWorkflow:
         *,
         evidence_model: str | None = None,
         embedding_model: str | None = None,
+        report_embeddings: ReportEmbeddingCache | None = None,
     ) -> None:
         self._provider = provider
         self._embeddings = embeddings
         self._evidence_model = evidence_model
         self._embedding_model = embedding_model
+        self._report_embeddings = report_embeddings
         graph = StateGraph(TriageState)
         graph.add_node("extract_observations", self._extract_observations)
         graph.add_node("apply_policy", self._apply_policy)
@@ -297,7 +300,8 @@ class TriageWorkflow:
             def semantic_candidates() -> list[Candidate]:
                 try:
                     return rank_matches(
-                        report, eligible, self._embeddings, window=window, radius=radius
+                        report, eligible, self._embeddings, window=window, radius=radius,
+                        report_embeddings=self._report_embeddings,
                     )
                 except EmbeddingUnavailable:
                     raise JobError(

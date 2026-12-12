@@ -244,6 +244,9 @@ def test_staff_queues_attachments_and_actions_are_scoped(chat, client, sessions)
     token = csrf(client.get(path))
     route = {"department_id": roads_dept, "version": 1, "csrf_token": token}
     assert client.post(f"{path}/route", data=route).status_code == 403
+    assert client.post(
+        f"/staff/reports/{roads}/route", data={**route, "department_id": water_dept},
+    ).status_code == 403
     assert (
         client.post(
             f"{path}/route",
@@ -276,6 +279,8 @@ def test_staff_queues_attachments_and_actions_are_scoped(chat, client, sessions)
         )
         staff = session.get_one(StaffUser, staff_id)
         staff.role, staff.department_id, staff.username = "employee", water_dept, "head"
+        colleague_report = session.get_one(Report, colleague)
+        colleague_report.department_id, colleague_report.assignee_id = water_dept, staff_id
         session.flush()
         session.get_one(StaffUser, employee_id).username = "reviewer"
     sign_in(client)
@@ -287,14 +292,24 @@ def test_staff_queues_attachments_and_actions_are_scoped(chat, client, sessions)
         client.post(
             f"{path}/assign",
             data={
-                "assignee_id": employee_id,
+                "assignee_id": staff_id,
                 "version": 3,
-                "reason": "Denied",
+                "reason": "Private synthetic assignment reason",
                 "csrf_token": token,
             },
         ).status_code
         == 403
     )
+    assert client.get("/staff/audit").status_code == 403
+    with sessions() as session:
+        audit = session.scalars(
+            select(MunicipalAudit).where(MunicipalAudit.action == "report_assignment_denied")
+        ).one()
+        report = session.get_one(Report, water)
+        assert audit.municipality_id == "demo"
+        assert (audit.actor_id, audit.subject_id) == (employee_id, water)
+        assert audit.before == audit.after == {}
+        assert (report.assignee_id, report.version) == (employee_id, 3)
     status = {"status": "in_progress", "status_version": 1, "csrf_token": token}
     assert (
         client.post(f"/staff/reports/{colleague}/status", data=status).status_code
@@ -314,3 +329,8 @@ def test_staff_queues_attachments_and_actions_are_scoped(chat, client, sessions)
     assert "Private roads report" in queue and "Other municipality report" not in queue
     assert 'id="roads-heading"' in queue and 'id="water-heading"' in queue
     assert client.get(f"/staff/reports/{foreign}").status_code == 404
+    audit_view = client.get("/staff/audit")
+    assert audit_view.status_code == 200
+    assert "Report assignment denied" in audit_view.text
+    assert f"Assignment request · BLG-{water:06d}" in audit_view.text
+    assert "Private synthetic assignment reason" not in audit_view.text

@@ -19,6 +19,7 @@ from balagh.models import (
     PRIORITIES,
     REPORT_STATUS_LABELS,
     Department,
+    MunicipalAudit,
     Report,
     ReportEvent,
     ReportPhoto,
@@ -35,6 +36,7 @@ from balagh.report_workflow import (
 )
 from balagh.staff_media import private_jpeg, require_media_signature, signed_media_path
 from balagh.triage.presentation import critical_escalation_ids, triage_context
+from balagh.website_links import CITIZEN_COOKIE, find_citizen_session
 from balagh_ui import TEMPLATES_DIR
 
 router = APIRouter(prefix="/staff")
@@ -72,6 +74,12 @@ def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
     issued = stored_staff_session(request, session)
     now = datetime.now(UTC)
     if issued is None or issued.revoked_at is not None or issued.expires_at <= now:
+        links = request.app.state.website_links
+        origin = f"{request.url.scheme}://{request.url.netloc.casefold()}"
+        if links is not None and origin == links.origin and find_citizen_session(
+            session, request.cookies.get(CITIZEN_COOKIE, ""), now,
+        ) is not None:
+            raise HTTPException(status_code=403, detail="Staff access is required.")
         raise HTTPException(status_code=401, detail="Sign in to open the staff queue.")
     staff = session.get(StaffUser, issued.staff_id)
     if staff is None:
@@ -586,7 +594,18 @@ def assign_report(
     reset_target: Annotated[bool, Form()] = False,
 ):
     verify_csrf(request, csrf_token)
-    require_action(reviewer, "assign")
+    try:
+        require_action(reviewer, "assign")
+    except HTTPException:
+        # Record the attempted reference without looking it up or storing the form contents.
+        session.add(MunicipalAudit(
+            municipality_id=reviewer.municipality_id, actor_id=reviewer.id,
+            action="report_assignment_denied",
+            subject_id=report_id if 0 < report_id < 2**63 else 0,
+            before={}, after={},
+        ))
+        session.commit()
+        raise
     report = scoped_report(session, reviewer, report_id, lock=True)
     if report.version != version or report.status == "closed" or report.department_id is None:
         raise HTTPException(status_code=409, detail="Refresh and confirm an open report's department.")

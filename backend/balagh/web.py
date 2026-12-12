@@ -4,6 +4,7 @@ from logging import getLogger
 from secrets import compare_digest
 from time import perf_counter
 from typing import Annotated
+from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -34,6 +35,7 @@ from balagh.staff_knowledge import public_router as public_knowledge_router
 from balagh.staff_knowledge import router as staff_knowledge_router
 from balagh.staff_map import router as staff_map_router
 from balagh.staff_notifications import router as staff_notifications_router
+from balagh.staff_provider_usage import router as staff_provider_usage_router
 from balagh.staff_triage import router as staff_triage_router
 from balagh.staff_workflow import router as staff_workflow_router
 from balagh.staff_workload import api_router as staff_exports_api
@@ -43,6 +45,7 @@ from balagh.website_links import WebsiteLinks
 from balagh_ui import STATIC_DIR
 
 logger = getLogger("uvicorn.error")
+HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -87,6 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.pilot_image_max_bytes = settings.pilot_image_max_bytes
     app.state.information_wait = timedelta(hours=settings.information_wait_hours)
     app.state.knowledge_base_enabled = settings.knowledge_base_enabled
+    app.state.groq_usage_enabled = settings.groq_usage_enabled
     app.state.map_tiles = MapTiles.from_config(settings.map_tile_url, settings.map_tile_attribution)
     app.state.analytics_reader = analytics
     app.add_middleware(
@@ -109,6 +113,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(staff_knowledge_router)
         app.include_router(public_knowledge_router)
     app.include_router(staff_notifications_router)
+    if settings.groq_usage_enabled:
+        app.state.groq_daily_request_limit = settings.groq_daily_request_limit
+        app.state.groq_monthly_request_limit = settings.groq_monthly_request_limit
+        app.include_router(staff_provider_usage_router)
     app.include_router(staff_workflow_router)
     app.include_router(staff_workload_router)
     app.include_router(staff_exports_api)
@@ -123,18 +131,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.middleware("http")
     async def response_metadata(request: Request, call_next):
         started = perf_counter()
+        request_id = uuid4().hex
         path = request.url.path
+        response = None
         if settings.knowledge_base_enabled and request.method == "POST" and (
             path.rstrip("/") == "/staff/knowledge"
             or (path.startswith("/staff/knowledge/") and path.rstrip("/").endswith("/versions"))
         ):
             length = request.headers.get("content-length", "")
             if not length.isascii() or not length.isdecimal() or len(length) > 8:
-                return JSONResponse({"detail": "A bounded upload is required."}, status_code=411)
-            if int(length) > MAX_FILE_BYTES + 64 * 1024:
-                return JSONResponse({"detail": "Upload a file of at most 5 MiB."}, status_code=413)
-        response = await call_next(request)
-        if path.startswith(("/staff", "/api/v1/staff/", "/api/v1/admin/")):
+                response = JSONResponse({"detail": "A bounded upload is required."}, status_code=411)
+            elif int(length) > MAX_FILE_BYTES + 64 * 1024:
+                response = JSONResponse({"detail": "Upload a file of at most 5 MiB."}, status_code=413)
+        if response is None:
+            response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        if path.startswith(("/staff", "/api/v1/staff/", "/api/v1/admin/", "/api/v1/reports/")):
             response.headers["Cache-Control"] = "no-store"
         elif path.startswith(("/citizen", "/knowledge/")) or path == "/api/v1/auth/website-exchange":
             response.headers["Cache-Control"] = "no-store"
@@ -144,9 +156,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             if path == "/citizen/map" and app.state.map_tiles.origin:
                 response.headers["Content-Security-Policy"] += f"; img-src 'self' {app.state.map_tiles.origin}"
-        elif request.url.path == "/telegram/webhook":
+        if path != "/health" or response.status_code != 200:
+            # Log the router's template. Paths and query strings can contain private input.
+            route = request.scope.get("route")
             logger.info(
-                "Telegram webhook returned %s in %.1f ms",
+                "HTTP request_id=%s method=%s route=%s status=%s elapsed_ms=%.1f",
+                request_id,
+                request.method if request.method in HTTP_METHODS else "OTHER",
+                getattr(route, "path_format", "unmatched"),
                 response.status_code,
                 (perf_counter() - started) * 1000,
             )

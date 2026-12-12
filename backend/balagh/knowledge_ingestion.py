@@ -6,7 +6,7 @@ import sys
 import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from math import ceil, hypot, isfinite
+from math import ceil
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, or_, select
@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from balagh.jobs import JobError
 from balagh.knowledge_database import KNOWLEDGE_SEARCH_PATH
 from balagh.knowledge_models import (
-    KNOWLEDGE_VECTOR_DIMENSIONS,
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeIngestionJob,
@@ -23,12 +22,14 @@ from balagh.knowledge_models import (
 )
 from balagh.knowledge_parser import DocumentRejected, SourceSection
 from balagh.triage.embeddings import (
-    EMBEDDING_MODEL,
+    EMBEDDING_MODEL_VERSION,
     EmbeddingProvider,
     EmbeddingUnavailable,
+    fixed_dimension_embeddings,
 )
+from balagh.triage.report_embeddings import ReportEmbeddingCache
 
-MODEL_VERSION = f"{EMBEDDING_MODEL}:onnx-384-v1"
+MODEL_VERSION = EMBEDDING_MODEL_VERSION
 STAGE_ATTEMPTS = 3
 INGESTION_LEASE = timedelta(seconds=120)
 EMBEDDING_BATCH = 12
@@ -83,22 +84,13 @@ def chunk_sections(sections: list[SourceSection]) -> list[SourceSection]:
 
 
 def embed_texts(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
-    try:
-        vectors = [list(map(float, vector)) for vector in provider.embed(texts)]
-        if len(vectors) == len(texts) and all(
-            len(vector) == KNOWLEDGE_VECTOR_DIMENSIONS and 0 < hypot(*vector) < float("inf")
-            and all(isfinite(value) and abs(value) < 1e20 for value in vector)
-            for vector in vectors
-        ):
-            return vectors
-    except (TypeError, ValueError, OverflowError):
-        pass
-    raise EmbeddingUnavailable("The knowledge embedding provider returned invalid vectors.")
+    return fixed_dimension_embeddings(provider, texts)
 
 
 @dataclass(frozen=True)
 class IngestionClaim:
     version_id: UUID
+    municipality_id: str
     token: UUID
     stage: str
     embedding_model: str
@@ -146,7 +138,7 @@ def claim_ingestion(session: Session, now: datetime) -> IngestionClaim | None:
                     .limit(EMBEDDING_BATCH)
                 ).tuples().all()
             return IngestionClaim(
-                version.id, job.lease_token, job.stage, version.embedding_model, version.file_type,
+                version.id, version.municipality_id, job.lease_token, job.stage, version.embedding_model, version.file_type,
                 version.file_bytes if job.stage == "parse" else None,
                 job.extracted if job.stage == "chunk" else None, list(batch),
             )
@@ -220,7 +212,10 @@ def finish_ingestion(
     job.run_at = now
 
 
-def ingest_next(sessions: sessionmaker[Session], provider: EmbeddingProvider) -> bool:
+def ingest_next(
+    sessions: sessionmaker[Session], provider: EmbeddingProvider, *,
+    report_embeddings: ReportEmbeddingCache | None = None,
+) -> bool:
     with sessions.begin() as session:
         claim = claim_ingestion(session, datetime.now(UTC))
     if claim is None:
@@ -237,7 +232,11 @@ def ingest_next(sessions: sessionmaker[Session], provider: EmbeddingProvider) ->
         elif claim.stage == "embed":
             if claim.embedding_model != MODEL_VERSION:
                 raise JobError("The embedding model has changed. Re-index the document.", retryable=False)
-            vectors = embed_texts(provider, [text for _, text in claim.batch]) if claim.batch else []
+            texts = [text for _, text in claim.batch]
+            if report_embeddings is not None and report_embeddings.model_version == claim.embedding_model:
+                vectors = report_embeddings.embed_document_chunks(claim.municipality_id, texts)
+            else:
+                vectors = embed_texts(provider, texts) if texts else []
     except DocumentRejected as exc:
         error = exc
     except EmbeddingUnavailable:

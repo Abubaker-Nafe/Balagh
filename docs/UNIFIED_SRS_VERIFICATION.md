@@ -1,6 +1,8 @@
 # Unified Balagh SRS verification
 
-This matrix records the preview parity recheck. The [later AI recovery and workload batch](PROGRESS.md#2026-12-10-ai-recovery-and-workload-batch) supersedes its P10–P12 and P15 implementation statuses.
+This matrix records the preview parity recheck. The [later AI recovery and workload batch](PROGRESS.md#2026-12-10-ai-recovery-and-workload-batch) supersedes its P10–P12 and P15 implementation statuses. The [management, analytics and capacity batch](PROGRESS.md#2026-12-10-management-analytics-and-capacity-batch) adds P13–P17 evidence. The [local release candidate check](#2026-12-12-release-candidate-check) updates the operational and authorization findings.
+
+The [provider controls and acceptance batch](PROGRESS.md#2026-12-12-provider-controls-and-acceptance-batch) adds local evidence for NFR-17, N-01–12 and E2E-6, plus P12 durable embeddings. Hosted and real-chat acceptance remain separate.
 
 Reviewed 2026-12-10 in Asia/Hebron. The source is the working tree on `main` at base commit `6b1fc69`. The [original audit](../BALAGH_REQUIREMENTS_AUDIT.md) remains the baseline snapshot. The requirements below follow SRS v3.5 Chapter 4, Tables 3.1 and 5.2, Chapter 13, and the scenario text in §§15.2–15.3. The original traceability table has stale scenario cross-references, so the scenario text governs. See the [roadmap](ROADMAP.md#municipal-pilot) and [progress log](PROGRESS.md#unified-preview-parity) for phase evidence.
 
@@ -125,3 +127,23 @@ The retired `28009` preview used separate disposable PostgreSQL at `0018`, role-
 3. In the allowlisted Telegram bot chat, use **/start → إرسال بلاغ جديد → اختبار الطرق**, then enter a synthetic description, skip photos, share a test pin, and confirm. Match the receipt reference to the Roads QA card. Open it as Admin or Roads Head and click **Start review**. Expect **Under review** and the role’s available review actions.
 4. Choose **Report action → Request information**, type a test question and submit. Check `http://127.0.0.1:8000/staff?waiting=true`. As Admin, click **View deliveries** or open `http://127.0.0.1:8000/staff/notifications`. Expect the request delivery to reach **Sent**. Reply from the same Telegram chat with the command from that notice. Use the new request number for each attempt. Expect **Submitted** in Chrome, the exact answer in **Audit** and the acknowledgement in Notifications. [BLG-000016](http://127.0.0.1:8000/staff/reports/16) contains the completed test.
 5. To verify the remaining earlier slices, use the [unified media, assignment, closure, citizen website and duplicate walkthrough](../README.md#unified-end-to-end-walkthrough). Report an actual browser or Telegram result separately from the fixture result in the matrix.
+
+## 2026-12-12 release candidate check
+
+| SRS requirement | Evidence | Remaining acceptance work |
+| --- | --- | --- |
+| FR-1/3, bot identity and menu | Telegram cleared a queued update after approved webhook registration. The tester sent a fresh `/start` and saw the six-action menu. The active webhook still reached the unified stack after the rebuild. | The P14 live Q&A content rollout and D3 hosted rehearsal remain pending. |
+| N-01, denied Employee assignment and audit | The permission fixture POST returned 403, preserved the original assignment and produced a municipal audit entry. The Admin audit view returned the entry and the Employee view returned 403. | Include the scenario in the hosted release acceptance matrix. |
+| NFR-10/12/15/16, delivery health, sanitized logs and accessibility | Admin delivery health, keyboard navigation, request ID and route-only logging were checked on 8000. Automated permission and retry cases passed in isolation. | Measure delivery on a representative reachable-user sample and continue the hosted security and staff accessibility review. |
+| NFR-13/14/18 and §15.6, capacity, coverage and recovery | Local 10,000-report capacity, 89% package line coverage, the data-bearing `0021` to `0023` migration, a timed disposable restore and 144 exact-image regression tests passed. | Schedule hosted backups and measure recovery, confirm the full capacity envelope, complete the remaining SRS cases and exact-commit CI, and obtain mentor sign-off. |
+
+## Provider controls and pilot acceptance addendum
+
+| SRS requirement | Updated isolated evidence | Next acceptance check |
+| --- | --- | --- |
+| NFR-17 | PostgreSQL serializes Groq reservations. Daily and monthly caps, zero-budget Telegram text fallback, durable usage, municipal Admin cost estimates and exact-input vector reuse passed. [Provider tests](../tests/test_provider_usage.py) | Approve migration and operating limits, then reconcile a monthly summary with the provider statement. |
+| FR-19/30, E2E-14/22 | Pilot duplicate embeddings survive worker recreation and model or municipality changes trigger a cache miss. KB ingestion reuses the exact matching vector. A simulated inference outage preserved lexical results while the semantic stage recovered on retry. [Embedding tests](../tests/test_report_embeddings.py) | Repeat the matching, closure notice and post-repair recurrence through the real test bot after rollout. |
+| N-01/02/03/08 | The role fixtures exercised a denied assignment with audit, a denied Employee mutation of a colleague's report, a denied Head mutation across departments, and inactive staff denial. [Staff scope tests](../tests/test_staff_scope.py) | Repeat the restricted scenarios on the approved release. |
+| N-04/05/07/12 | Foreign reads and reopen requests return 404. Reused grants return 409. Citizen pages omit internal notes and AI review. Direct protected staff paths return 403 for a valid citizen session. [Citizen tests](../tests/test_citizen_website.py) | Repeat with two approved real citizen accounts on the approved release. |
+| N-06, E2E-6, NFR-7/8 | Invalid Telegram contexts were refused before writes with a security warning. A new test API resumed the same pilot draft from PostgreSQL, and a replayed confirmation produced one report and one receipt. [Intake tests](../tests/test_intake.py) | Rehearse the restart and provider outage on the approved demo host. |
+| N-09/10/11 | Employee KB upload was denied. Head analytics enforced department scope. An unsupported analytics write request was refused and audited. [Knowledge tests](../tests/test_knowledge.py) [Analytics tests](../tests/test_analytics.py) | Repeat after the scoped KB and read-only Analytics rollouts. |

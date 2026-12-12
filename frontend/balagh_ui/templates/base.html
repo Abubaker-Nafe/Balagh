@@ -51,6 +51,9 @@
         {% endif %}
         {% if staff_can(reviewer, "administer") %}
         <a href="/staff/notifications"{% if request.url.path == '/staff/notifications' %} aria-current="page"{% endif %}>Notifications</a>
+        {% if request.app.state.groq_usage_enabled %}
+        <a href="/staff/provider-usage"{% if request.url.path == '/staff/provider-usage' %} aria-current="page"{% endif %}>Provider usage</a>
+        {% endif %}
         <a href="/staff/accounts"{% if request.url.path == '/staff/accounts' %} aria-current="page"{% endif %}>Staff accounts</a>
         <a href="/staff/categories"{% if request.url.path == '/staff/categories' %} aria-current="page"{% endif %}>Categories</a>
         {% if request.app.state.knowledge_base_enabled %}

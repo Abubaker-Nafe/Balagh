@@ -1,5 +1,6 @@
 import argparse
 import re
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 import httpx
@@ -14,6 +15,8 @@ from balagh.models import DEMO_MUNICIPALITY, Municipality, StaffUser
 from balagh.staff import password_hasher
 from balagh.telegram import TelegramClient, TelegramError
 from balagh.triage.demo import seed_triage_demo
+
+WEBHOOK_PATH = "/telegram/webhook"
 
 
 def prepare_supabase(settings: Settings) -> None:
@@ -102,18 +105,27 @@ def show_test_chats(telegram: TelegramClient) -> None:
         print("Send /start to the dedicated bot in a private chat and try again.")
 
 
-def register_webhook(
-    telegram: TelegramClient, settings: Settings, base_url: str
-) -> None:
+def webhook_url(base_url: str) -> str:
     parts = urlsplit(base_url)
     if (
         parts.scheme != "https"
         or not parts.hostname
-        or parts.username
+        or parts.username is not None
+        or parts.path not in ("", "/")
         or parts.query
         or parts.fragment
     ):
-        raise SystemExit("Supply the public HTTPS base URL for Balagh.")
+        raise ValueError("Supply the public HTTPS origin for Balagh.")
+    return f"https://{parts.netloc.lower()}{WEBHOOK_PATH}"
+
+
+def register_webhook(
+    telegram: TelegramClient, settings: Settings, base_url: str
+) -> None:
+    try:
+        url = webhook_url(base_url)
+    except ValueError:
+        raise SystemExit("Supply the public HTTPS origin for Balagh.") from None
     secret = settings.telegram_webhook_secret.get_secret_value()
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret):
         raise SystemExit(
@@ -121,16 +133,70 @@ def register_webhook(
         )
     if not settings.test_chat_ids():
         raise SystemExit("Set TELEGRAM_TEST_CHAT_IDS before registering the demo bot.")
-    url = f"{base_url.rstrip('/')}/telegram/webhook"
     telegram.call(
         "setWebhook",
         {
             "url": url,
             "secret_token": secret,
             "allowed_updates": ["message", "callback_query"],
+            "drop_pending_updates": False,
         },
     )
     print("Webhook registered.")
+
+
+def delivery_error_summary(message: object) -> str:
+    if not isinstance(message, str) or not message:
+        return "none"
+    status = re.match(r"Wrong response from the webhook: ([1-5]\d{2})\b", message)
+    if status:
+        return f"Webhook returned HTTP {status[1]}"
+    message_lower = message.casefold()
+    if "timeout" in message_lower or "timed out" in message_lower:
+        return "Connection or response timed out"
+    if "ssl" in message_lower or "certificate" in message_lower:
+        return "TLS connection failed"
+    return "Delivery error reported"
+
+
+def show_webhook_status(
+    telegram: TelegramClient, settings: Settings, *, check: bool = False
+) -> None:
+    identity = telegram.call("getMe", {})
+    status = telegram.call("getWebhookInfo", {})
+    if not isinstance(identity, dict) or not isinstance(status, dict):
+        raise SystemExit("Telegram returned an invalid webhook diagnostic response.")
+
+    username = identity.get("username")
+    valid_username = isinstance(username, str) and re.fullmatch(r"[A-Za-z0-9_]{1,32}", username)
+    print("Bot:", f"@{username}" if valid_username else "unavailable")
+    registered = status.get("url")
+    configured = isinstance(registered, str) and bool(registered)
+    print("Webhook configured:", configured)
+    expected = None
+    if settings.app_base_url:
+        try:
+            expected = webhook_url(settings.app_base_url)
+        except ValueError:
+            print("APP_BASE_URL must be a public HTTPS origin.")
+    if expected:
+        print("Expected webhook:", expected)
+    matches = expected is not None and registered == expected
+    if configured:
+        print("Registered webhook:", expected if matches else "different from APP_BASE_URL")
+    pending = status.get("pending_update_count")
+    print("Pending updates:", pending if type(pending) is int else "unavailable")
+    print("Last delivery error:", delivery_error_summary(status.get("last_error_message")))
+    when = status.get("last_error_date")
+    timestamp = "none"
+    if type(when) is int and when > 0:
+        try:
+            timestamp = datetime.fromtimestamp(when, UTC).isoformat(timespec="seconds")
+        except (OverflowError, OSError, ValueError):
+            timestamp = "unavailable"
+    print("Last delivery error time (UTC):", timestamp)
+    if check and (not valid_username or not matches):
+        raise SystemExit("Webhook check failed. Check the bot identity, tunnel, and APP_BASE_URL.")
 
 
 def main() -> None:
@@ -143,7 +209,8 @@ def main() -> None:
     commands.add_parser("test-chats")
     webhook = commands.add_parser("set-webhook")
     webhook.add_argument("base_url")
-    commands.add_parser("webhook-status")
+    status = commands.add_parser("webhook-status")
+    status.add_argument("--check", action="store_true", help="Fail if the webhook does not match APP_BASE_URL.")
     args = parser.parse_args()
     settings = Settings()
     if args.command == "prepare-supabase":
@@ -170,13 +237,7 @@ def main() -> None:
             elif args.command == "set-webhook":
                 register_webhook(telegram, settings, args.base_url)
             else:
-                status = telegram.call("getWebhookInfo", {})
-                print("Webhook configured:", bool(status.get("url")))
-                print("Pending updates:", status.get("pending_update_count", 0))
-                print(
-                    "Last delivery error timestamp:",
-                    status.get("last_error_date") or "none",
-                )
+                show_webhook_status(telegram, settings, check=args.check)
     except TelegramError as exc:
         raise SystemExit(str(exc)) from None
 

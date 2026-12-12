@@ -21,8 +21,9 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from balagh.models import Base
+from balagh.triage.embeddings import EMBEDDING_DIMENSIONS
 
-KNOWLEDGE_VECTOR_DIMENSIONS = 384
+KNOWLEDGE_VECTOR_DIMENSIONS = EMBEDDING_DIMENSIONS
 
 
 class KnowledgeDocument(Base):

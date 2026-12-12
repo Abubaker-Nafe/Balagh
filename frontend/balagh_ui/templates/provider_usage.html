@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}Provider usage · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>Provider usage</h1></header>
+<form method="get" action="/staff/provider-usage" class="panel history-filters" aria-label="Choose usage month">
+  <label for="usage-month">Review month (UTC)</label>
+  <input id="usage-month" type="month" name="month" value="{{ month }}" max="{{ current_month }}" required>
+  <button class="primary-button" type="submit">Show usage</button>
+</form>
+<dl class="report-overview panel" aria-label="Provider usage and current request limits">
+  <div><dt>Requests in selected month</dt><dd>{{ requests }}</dd></div>
+  <div>
+    <dt>Estimated cost (USD)</dt>
+    <dd>{% if cost is none %}Unavailable{% else %}{{ "%.8f"|format(cost) }}{% endif %}</dd>
+    <dd class="field-caption">{{ priced }} of {{ requests }} requests priced</dd>
+  </div>
+  <div><dt>Groq daily cap</dt><dd>{{ daily_limit if daily_limit is not none else "Unconfigured" }}</dd></div>
+  <div><dt>Groq monthly cap</dt><dd>{{ monthly_limit if monthly_limit is not none else "Unconfigured" }}</dd></div>
+</dl>
+<p class="field-caption">The usage table shows your municipality. The current caps cover Balagh’s shared Groq credential. Compare the priced estimates with the provider statement for the selected month.</p>
+<section class="panel detail-panel" aria-label="Usage by model and operation">
+  {% if rows %}
+  <div class="workload-table">
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Provider</th><th scope="col">Model</th><th scope="col">Operation</th>
+          <th scope="col">Requests</th><th scope="col">Responded</th><th scope="col">Failed</th>
+          <th scope="col">Awaiting outcome</th><th scope="col">Input tokens</th><th scope="col">Output tokens</th>
+          <th scope="col">Audio seconds</th><th scope="col">Estimated USD</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in rows %}
+        <tr>
+          <td>{{ row.provider|capitalize }}</td><td>{{ row.model }}</td><td>{{ row.operation|capitalize }}</td>
+          <td>{{ row.requests }}</td><td>{{ row.responded }}</td><td>{{ row.failed }}</td><td>{{ row.reserved }}</td>
+          <td>{{ row.input_tokens if row.input_tokens is not none else "—" }}</td>
+          <td>{{ row.output_tokens if row.output_tokens is not none else "—" }}</td>
+          <td>{{ "%.2f"|format(row.audio_seconds) if row.audio_seconds is not none else "—" }}</td>
+          <td>{{ "%.8f"|format(row.estimated_cost_usd) if row.estimated_cost_usd is not none else "Unpriced" }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p>No provider requests recorded for this month.</p>
+  {% endif %}
+</section>
+{% endblock %}

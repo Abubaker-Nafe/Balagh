@@ -6,15 +6,38 @@ from hmac import digest
 from secrets import token_hex
 from urllib.parse import urlsplit
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from balagh.config import Settings
 from balagh.jobs import JobError
-from balagh.models import TelegramJob, WebsiteLoginToken
+from balagh.models import (
+    CitizenAccount,
+    CitizenWebSession,
+    TelegramJob,
+    WebsiteLoginToken,
+)
+
+CITIZEN_COOKIE = "__Host-balagh_citizen"
 
 
 def token_hash(token: str) -> str:
     return sha256(token.encode()).hexdigest()
+
+
+def find_citizen_session(session: Session, credential: str, now: datetime) -> CitizenWebSession | None:
+    if len(credential) != 43:
+        return None
+    return session.scalar(
+        select(CitizenWebSession)
+        .join(CitizenAccount)
+        .where(
+            CitizenWebSession.token_hash == token_hash(credential),
+            CitizenWebSession.expires_at > now,
+            CitizenWebSession.revoked_at.is_(None),
+            CitizenAccount.blocked.is_(False),
+        )
+    )
 
 
 @dataclass(frozen=True)

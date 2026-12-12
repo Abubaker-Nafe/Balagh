@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 
@@ -15,6 +15,44 @@ from balagh.worker import deliver_next
 from test_staff import csrf, seed_staff, sign_in
 from test_triage import submit_report
 from test_worker import FakeTelegram
+
+
+def test_notification_health_counts_unique_recent_outcomes_in_scope(chat, client, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    report_id = submit_report(chat, sessions)
+    other_report_id = submit_report(chat, sessions)
+    with sessions.begin() as session:
+        session.add(Municipality(id="other", name="Other city"))
+        session.flush()
+        session.get_one(Report, other_report_id).municipality_id = "other"
+        now = datetime.now(UTC)
+        for index, (target, state, days_ago, outcomes) in enumerate((
+            (report_id, "sent", 2, ("retry", "sent")),
+            (report_id, "failed", 1, ("failed",)),
+            (report_id, "failed", 8, ("failed",)),
+            (other_report_id, "failed", 1, ("failed",)),
+        )):
+            job = TelegramJob(
+                event_key=f"status:synthetic-{index}", report_id=target,
+                payload={}, state=state, attempts=len(outcomes),
+            )
+            session.add(job)
+            session.flush()
+            session.add_all([
+                TelegramDeliveryAttempt(
+                    job_id=job.id, attempt=attempt, outcome=outcome,
+                    recorded_at=now - timedelta(days=days_ago),
+                )
+                for attempt, outcome in enumerate(outcomes, start=1)
+            ])
+    for url in ("/staff/notifications", f"/staff/notifications?view=recovery&report_id={report_id}"):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert "<dt>Pending now</dt><dd>1</dd>" in response.text
+        assert "<dt>Failed in the past 7 days</dt><dd>1</dd>" in response.text
+        assert "<dd>50.0%</dd>" in response.text
+        assert "1 of 2 completed" in response.text
 
 
 def test_status_notice_and_admin_retry_preserve_history_and_scope(

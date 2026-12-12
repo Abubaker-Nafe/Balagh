@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
@@ -50,10 +50,23 @@ def notification_queue(
     report_id: Annotated[int | None, Query(gt=0)] = None,
 ):
     require_action(reviewer, "administer")
+    notices = report_notifications(reviewer.municipality_id)
     if report_id is not None:
         scoped_report(session, reviewer, report_id)
+        notices = notices.where(Report.id == report_id)
+    recent_attempt = select(TelegramDeliveryAttempt.job_id).where(
+        TelegramDeliveryAttempt.job_id == TelegramJob.id,
+        TelegramDeliveryAttempt.recorded_at >= datetime.now(UTC) - timedelta(days=7),
+    ).exists()
+    delivery_counts = dict(session.execute(
+        notices.with_only_columns(TelegramJob.state, func.count())
+        .where(or_(TelegramJob.state.in_(("pending", "sending")), recent_attempt))
+        .group_by(TelegramJob.state)
+    ).all())
+    sent = delivery_counts.get("sent", 0)
+    completed = sent + delivery_counts.get("failed", 0)
     query = (
-        report_notifications(reviewer.municipality_id)
+        notices
         .add_columns(ReportEvent.action)
         .outerjoin(
             ReportEvent,
@@ -63,8 +76,6 @@ def notification_queue(
             ),
         )
     )
-    if report_id is not None:
-        query = query.where(Report.id == report_id)
     if view == "recovery":
         query = query.where(
             or_(TelegramJob.state == "failed", TelegramJob.retry_from_attempt > 0)
@@ -98,6 +109,9 @@ def notification_queue(
             "reviewer": reviewer,
             "rows": rows,
             "history": history,
+            "delivery_counts": delivery_counts,
+            "completed": completed,
+            "acceptance_rate": f"{sent / completed:.1%}" if completed else None,
             "view": view,
             "report_id": report_id,
         },

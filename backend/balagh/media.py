@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 from balagh.config import DEFAULT_PILOT_IMAGE_BYTES, Settings
 from balagh.groq import GroqClient
 from balagh.jobs import JobError
+from balagh.provider_usage import GroqUsage
 
 MAX_VOICE_SECONDS = 30
 MAX_VOICE_BYTES = 2 * 1024 * 1024
@@ -83,19 +84,24 @@ class MediaProcessor:
 
 
 class GroqMediaProvider:
-    def __init__(self, settings: Settings, client: httpx.Client) -> None:
-        self._groq = GroqClient(settings.groq_api_key.get_secret_value(), client)
+    def __init__(
+        self, settings: Settings, client: httpx.Client, usage: GroqUsage | None = None,
+    ) -> None:
+        self._groq = GroqClient(settings.groq_api_key.get_secret_value(), client, usage)
         self._asr_model = settings.groq_asr_model
         self._vision_model = settings.groq_vision_model
+        self._asr_response_format = "verbose_json" if usage is not None else "json"
 
     def transcribe(self, audio: bytes) -> str:
         response = self._groq.post(
             "audio/transcriptions",
+            operation="transcription",
+            model=self._asr_model,
             files={"file": ("voice.ogg", audio, "audio/ogg")},
             data={
                 "model": self._asr_model,
                 "language": "ar",
-                "response_format": "json",
+                "response_format": self._asr_response_format,
                 "temperature": "0",
             },
         )
@@ -125,4 +131,4 @@ class GroqMediaProvider:
                 }
             ],
         }
-        return checked_text(self._groq.complete(payload), "Photo analysis")
+        return checked_text(self._groq.complete(payload, operation="vision"), "Photo analysis")

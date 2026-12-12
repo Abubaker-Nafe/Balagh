@@ -5,6 +5,21 @@
   {% if report_id %}<a class="back-link" href="/staff/reports/{{ report_id }}">← BLG-{{ "%06d"|format(report_id) }}</a>{% endif %}
   <h1>Report notifications</h1>
 </header>
+<dl class="report-overview panel" aria-label="Report notification delivery health">
+  <div><dt>Pending now</dt><dd>{{ delivery_counts.get('pending', 0) }}</dd></div>
+  <div><dt>Sending now</dt><dd>{{ delivery_counts.get('sending', 0) }}</dd></div>
+  <div><dt>Failed in the past 7 days</dt><dd>{{ delivery_counts.get('failed', 0) }}</dd></div>
+  <div>
+    <dt>Accepted by Telegram in the past 7 days</dt>
+    {% if completed %}
+    <dd>{{ acceptance_rate }}</dd>
+    <dd class="field-caption">{{ delivery_counts.get('sent', 0) }} of {{ completed }} completed</dd>
+    {% else %}
+    <dd class="field-caption">No completed deliveries in this period</dd>
+    {% endif %}
+  </div>
+</dl>
+<p class="field-caption">The rate uses the current outcomes of completed report notifications with a delivery attempt in the past 7 days.</p>
 {% set report_filter = '&report_id=' ~ report_id if report_id else '' %}
 <nav class="category-filter" aria-label="Notification filters">
   <a href="/staff/notifications?view=all{{ report_filter }}"{% if view == 'all' %} aria-current="page"{% endif %}>All deliveries</a>

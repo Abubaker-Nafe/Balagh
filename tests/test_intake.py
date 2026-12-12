@@ -113,6 +113,35 @@ def test_resume_survives_a_new_app_and_cancel_requires_confirmation(
         assert receipts(session) == []
 
 
+def test_restarted_app_resumes_and_redelivered_confirmation_has_one_receipt(chat, sessions, settings):
+    settings = settings.model_copy(update={"pilot_workflow_enabled": True})
+    with TestClient(create_app(settings), raise_server_exceptions=False) as original_app:
+        initial = replace(chat, client=original_app)
+        original_button = initial.confirmation("roads")
+
+    with TestClient(create_app(settings), raise_server_exceptions=False) as restarted_app:
+        resumed = replace(chat, client=restarted_app)
+        assert resumed.post(resumed.message(text="/start")).status_code == 200
+        assert resumed.post(resumed.callback(resumed.button("resume_draft"))).status_code == 200
+        assert resumed.button("confirm") == original_button
+        update = resumed.callback(original_button)
+        assert resumed.post(update).status_code == 200
+        assert resumed.post(update).status_code == 200
+
+    sender = FakeTelegram()
+    for _ in range(25):
+        if not deliver_next(sessions, sender):
+            break
+    with sessions() as session:
+        report = session.scalars(select(Report)).one()
+        assert report.category == "roads" and report.status == "submitted"
+        assert session.get_one(Draft, report.draft_id).state == "submitted"
+        assert session.scalars(select(ReportEvent)).one().action == "submitted"
+        (receipt,) = receipts(session)
+        assert receipt.state == "sent" and receipt.report_id == report.id
+        assert sum(report.reference in message["text"] for message in sender.deliveries) == 1
+
+
 def test_expired_draft_can_be_replaced_and_old_confirmation_cannot_create_report(
     chat, sessions
 ):
@@ -264,7 +293,7 @@ def test_failed_receipt_enqueue_rolls_back_the_entire_confirmation(
         assert len(receipts(session)) == 1
 
 
-def test_webhook_ignores_unapproved_and_non_private_chats(chat, sessions):
+def test_webhook_ignores_unapproved_and_non_private_chats(chat, sessions, caplog):
     bad_secret = chat.client.post("/telegram/webhook", json=chat.message(text="/start"))
     assert bad_secret.status_code == 403
     unknown = chat.message(text="/start")
@@ -274,6 +303,11 @@ def test_webhook_ignores_unapproved_and_non_private_chats(chat, sessions):
     group["message"]["chat"]["type"] = "group"
     assert chat.post(unknown).status_code == 200
     assert chat.post(group).status_code == 200
+    assert "Telegram update rejected because webhook credentials were invalid." in caplog.text
+    assert caplog.text.count("Telegram update ignored because the chat context was unauthorized.") == 2
+    assert "/start" not in caplog.text
     with sessions() as session:
         assert session.scalar(select(TelegramUpdate)) is None
         assert session.scalar(select(Draft)) is None
+        assert session.scalar(select(Report)) is None
+        assert session.scalar(select(TelegramJob)) is None

@@ -215,6 +215,20 @@ On an app instance using local pilot data, `PILOT_WORKFLOW_ENABLED=true` switche
 
 Each value in `TELEGRAM_TEST_CHAT_IDS` is the numeric ID of an allowed private Telegram conversation. During chat discovery, `/start` can be queued while the worker and webhook are being set up. After activation, `/start` opens the menu. **إرسال بلاغ جديد** opens the category buttons. **بلاغاتي** lists the citizen's own references and public statuses. **فتح الموقع** sends a citizen sign-in link when `APP_BASE_URL` matches the active registered HTTPS origin. Municipal Q&A is pending P14. Use the steps below for historical demo intake and the [unified walkthrough](#unified-end-to-end-walkthrough) for current pilot intake.
 
+### Check the unified webhook
+
+Run the read-only status check from the repository root.
+
+```powershell
+docker compose -f compose.yaml -f compose.supabase.yaml exec -T api python -m balagh webhook-status --check
+```
+
+Check that the displayed bot matches your chat and that the webhook matches `APP_BASE_URL` and ends in `/telegram/webhook`. Check the pending count and the UTC time of any last delivery error. Open `/health` on port 8000 and on the current tunnel, then send `/start` once from the existing allowlisted chat. If the tunnel address changes or the webhook is missing, confirm the new target before registering it. Registration preserves queued updates.
+
+API responses include `X-Request-ID` for finding a request in the application logs. The logs use route templates, statuses and timings. Worker logs give the job ID, kind, attempt and state. Administrators can open **Notifications** to check current backlog and the acceptance rate for recently attempted report notices.
+
+### Historical demo setup
+
 1. Add the dedicated bot's token and the webhook secret to `.env`. Send the bot `/start` in a private chat. On a fresh bot, run `docker compose run --rm --no-deps api python -m balagh test-chats` to see the IDs of private chats with a pending `/start`. Set `TELEGRAM_TEST_CHAT_IDS` to the agreed testers. An already registered bot can reuse its known chat IDs.
 2. Set `STAFF_SECURE_COOKIE=true` in `.env`, then run the commands below. Copy the HTTPS hostname printed by the tunnel and use it in the webhook registration command.
 
@@ -280,6 +294,18 @@ The seed command prints the four report references. Running it again prints the 
 ## Phase 4 evaluation
 
 The [evaluation guide](evals/README.md) describes the synthetic cases, how to reproduce both live comparisons, and how to enable the optional multilingual model. The [recorded results](evals/RESULTS.md) give the raw counts and example errors.
+
+## Groq request limits and monthly cost review
+
+After migration `0024` is approved and applied, set `GROQ_USAGE_ENABLED=true` for the API and worker. Set `GROQ_DAILY_REQUEST_LIMIT` and/or `GROQ_MONTHLY_REQUEST_LIMIT` to the agreed request caps. Leave an optional cap unset to track without that cap. A zero cap pauses Groq requests. The caps use UTC calendar days and months, cover the shared Groq credential across models, and count reserved attempts even if the provider times out. Telegram intake and manual review can continue when a cap is reached.
+
+Open **Provider usage** as Admin and select a month. The table shows only your municipality. To estimate costs, set `GROQ_MODEL_RATES_USD` to a JSON map keyed by the exact deployed model names. Each model can have `input_per_million` and `output_per_million` in USD, or `audio_per_hour` for transcription. A request with missing rates or usage remains unpriced. Estimates use the rates configured when requests run and the transcription billing minimum. Compare them with the provider statement. [Groq speech-to-text limits](https://console.groq.com/docs/speech-to-text)
+
+The tracking ledger stores model names, request outcomes and usage totals. Use the same cap settings on every worker sharing the credential. The cap covers Balagh worker requests. Standalone evaluation scripts make their own provider requests.
+
+## Pilot report embeddings
+
+After approval and migration `0025`, enable `REPORT_EMBEDDING_CACHE_ENABLED` on the worker to reuse pilot duplicate embeddings. Use it with `DUPLICATE_EMBEDDINGS_ENABLED` and the existing cached multilingual model. Stored embeddings belong to their report and model version. A Knowledge Base ingestion job can reuse a vector when the chunk exactly matches an embedded input from its municipality and model version. Routine report views and citizen questions do not populate this cache.
 
 ## Supabase database
 

@@ -138,7 +138,7 @@ def test_permanent_telegram_error_keeps_report_and_fails_receipt(chat, sessions)
         assert attempt.outcome == "failed" and attempt.telegram_message_id is None
 
 
-def test_successful_telegram_delivery_records_provider_message_id(sessions):
+def test_successful_telegram_delivery_records_provider_message_id(sessions, caplog):
     with sessions.begin() as session:
         job = TelegramJob(
             event_key="fixture:message-id",
@@ -152,8 +152,11 @@ def test_successful_telegram_delivery_records_provider_message_id(sessions):
             200, json={"ok": True, "result": {"message_id": 42}}
         )
     )
-    with httpx.Client(transport=transport) as client:
+    with caplog.at_level("INFO", logger="balagh.worker"), httpx.Client(transport=transport) as client:
         assert deliver_next(sessions, TelegramClient("fixture-token", client))
+    assert f"job_id={job_id} kind=message attempt=1 state=sent" in caplog.text
+    assert "Synthetic receipt" not in caplog.text
+    assert "fixture-token" not in caplog.text
     with sessions() as session:
         log = session.get_one(TelegramDeliveryAttempt, (job_id, 1))
         assert (log.outcome, log.telegram_message_id) == ("sent", 42)

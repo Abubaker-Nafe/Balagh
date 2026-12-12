@@ -1,7 +1,9 @@
 from datetime import datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID, uuid4
 
+from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
@@ -11,6 +13,7 @@ from sqlalchemy import (
     ForeignKeyConstraint,
     Index,
     LargeBinary,
+    Numeric,
     String,
     UniqueConstraint,
     case,
@@ -20,6 +23,8 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+from balagh.triage.embeddings import EMBEDDING_DIMENSIONS
 
 DEMO_MUNICIPALITY = "demo"
 PRIORITIES = ("low", "medium", "high", "critical")
@@ -127,6 +132,36 @@ class MunicipalAudit(Base):
     before: Mapped[dict] = mapped_column(JSONB)
     after: Mapped[dict] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProviderRequest(Base):
+    __tablename__ = "provider_requests"
+    __table_args__ = (
+        Index("provider_requests_budget", "provider", "requested_at"),
+        Index("provider_requests_municipal_review", "municipality_id", "requested_at"),
+        CheckConstraint("operation IN ('transcription', 'vision', 'triage')", name="provider_request_operation"),
+        CheckConstraint("outcome IN ('reserved', 'responded', 'failed')", name="provider_request_outcome"),
+        CheckConstraint(
+            "input_tokens >= 0 AND output_tokens >= 0",
+            name="provider_request_token_counts",
+        ),
+        CheckConstraint(
+            "audio_seconds >= 0 AND estimated_cost_usd >= 0",
+            name="provider_request_usage_amounts",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    municipality_id: Mapped[str] = mapped_column(ForeignKey("municipalities.id"))
+    provider: Mapped[str] = mapped_column(String(24))
+    model: Mapped[str] = mapped_column(String(160))
+    operation: Mapped[str] = mapped_column(String(16))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str] = mapped_column(String(16), server_default="reserved")
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    audio_seconds: Mapped[Decimal | None] = mapped_column(Numeric(12, 6))
+    estimated_cost_usd: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
 
 
 class TelegramChat(Base):
@@ -504,6 +539,16 @@ class TriageAnalysis(Base):
     policy_snapshot: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     observations: Mapped[list[dict]] = mapped_column(JSONB)
     review_reason: Mapped[str | None] = mapped_column(String(200))
+
+
+class ReportEmbedding(Base):
+    __tablename__ = "report_embeddings"
+    __table_args__ = (Index("report_embeddings_model_input", "model_version", "input_sha256"),)
+
+    report_id: Mapped[int] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), primary_key=True)
+    model_version: Mapped[str] = mapped_column(String(160), primary_key=True)
+    input_sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    embedding: Mapped[list[float]] = mapped_column(VECTOR(EMBEDDING_DIMENSIONS))
 
 
 class DuplicateCandidate(Base):

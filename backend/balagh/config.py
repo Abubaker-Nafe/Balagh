@@ -1,14 +1,24 @@
-from typing import Literal
+from decimal import Decimal
+from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_PILOT_IMAGE_BYTES = 5 * 1024 * 1024
+RateUSD = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=6)]
+
+
+class GroqModelRates(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    input_per_million: RateUSD | None = None
+    output_per_million: RateUSD | None = None
+    audio_per_hour: RateUSD | None = None
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
     )
 
     database_url: str
@@ -32,13 +42,28 @@ class Settings(BaseSettings):
     groq_asr_model: str = "whisper-large-v3"
     groq_vision_model: str = "qwen/qwen3.8-27b"
     groq_triage_model: str = "qwen/qwen3.8-27b"
+    groq_usage_enabled: bool = False
+    groq_daily_request_limit: int | None = Field(default=None, ge=0)
+    groq_monthly_request_limit: int | None = Field(default=None, ge=0)
+    groq_model_rates_usd: dict[str, GroqModelRates] = Field(default_factory=dict)
     duplicate_embeddings_enabled: bool = False
+    report_embedding_cache_enabled: bool = False
     knowledge_base_enabled: bool = False
     map_tile_url: str = ""
     map_tile_attribution: str = ""
     analytics_database_url: SecretStr = SecretStr("")
     pilot_duplicate_lookback_days: int = Field(default=90, ge=1, le=365)
     pilot_duplicate_radius_meters: int = Field(default=150, ge=1, le=5000)
+
+    @model_validator(mode="after")
+    def require_groq_usage_tracking(self):
+        if not self.groq_usage_enabled and (
+            self.groq_daily_request_limit is not None
+            or self.groq_monthly_request_limit is not None
+            or self.groq_model_rates_usd
+        ):
+            raise ValueError("Set GROQ_USAGE_ENABLED=true to configure Groq limits or rates.")
+        return self
 
     def test_chat_ids(self) -> frozenset[int]:
         return frozenset(

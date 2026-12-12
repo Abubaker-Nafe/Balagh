@@ -10,7 +10,7 @@
     {% if reviewer.role == "admin" %}
     <div class="form-field"><label>Event source
       <select name="source">
-        {% for value, label in [("all", "All events"), ("reports", "Reports"), ("configuration", "Municipal settings")] %}
+        {% for value, label in [("all", "All events"), ("reports", "Reports"), ("configuration", "Municipal settings and access")] %}
         <option value="{{ value }}"{% if filters.source == value %} selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
@@ -28,7 +28,15 @@
       <tbody>{% for event in rows %}
         <tr>
           <td>{{ event.created_at.strftime("%d %b %Y, %H:%M") }}</td>
-          <td>{% if event.source == "report" %}<a href="/staff/reports/{{ event.subject_id }}">BLG-{{ "%06d"|format(event.subject_id) }}</a>{% else %}Municipal settings · {{ event.subject_id }}{% endif %}</td>
+          <td>
+            {% if event.source == "report" %}
+            <a href="/staff/reports/{{ event.subject_id }}">BLG-{{ "%06d"|format(event.subject_id) }}</a>
+            {% elif event.action == "report_assignment_denied" %}
+            Assignment request{% if event.subject_id %} · BLG-{{ "%06d"|format(event.subject_id) }}{% endif %}
+            {% else %}
+            Municipal settings · {{ event.subject_id }}
+            {% endif %}
+          </td>
           <td>{{ event.action|replace("_", " ")|capitalize }}
           {% if event.new_status %}<small>{{ report_status_labels.get(event.previous_status, "New report") }} → {{ report_status_labels.get(event.new_status, event.new_status) }}</small>{% endif %}</td>
           <td>{{ event.actor }}</td>

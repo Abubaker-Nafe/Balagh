@@ -3,8 +3,13 @@ from datetime import timedelta
 from math import asin, cos, radians, sin, sqrt
 
 from balagh.models import Report
-from balagh.triage.embeddings import EmbeddingProvider, semantic_similarities
+from balagh.triage.embeddings import (
+    EmbeddingProvider,
+    cosine_similarities,
+    semantic_similarities,
+)
 from balagh.triage.evidence import normalize_text
+from balagh.triage.report_embeddings import ReportEmbeddingCache
 
 MATCH_WINDOW = timedelta(days=3)
 MAX_DISTANCE_METERS = 150
@@ -143,6 +148,7 @@ def rank_matches(
     *,
     window: timedelta = MATCH_WINDOW,
     radius: int = MAX_DISTANCE_METERS,
+    report_embeddings: ReportEmbeddingCache | None = None,
 ) -> list[Candidate]:
     semantics = [None] * len(eligible)
     if embeddings is not None and eligible:
@@ -151,11 +157,12 @@ def rank_matches(
         if report.pilot_workflow:
             description = normalize_text(description)
             history = [normalize_text(text) for text in history]
-        semantics = semantic_similarities(
-            embeddings,
-            description,
-            history,
-        )
+        if report.pilot_workflow and report_embeddings is not None:
+            texts = [description, *history]
+            vectors = report_embeddings.embed_reports(report, [match.report for match in eligible], texts)
+            semantics = cosine_similarities(vectors, len(texts))
+        else:
+            semantics = semantic_similarities(embeddings, description, history)
     candidates = []
     for match, semantic in zip(eligible, semantics, strict=True):
         lexical, distance = match.lexical_similarity, match.distance
