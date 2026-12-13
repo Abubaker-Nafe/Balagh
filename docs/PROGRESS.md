@@ -1,13 +1,13 @@
 # Balagh progress
 
-Last updated 2026-12-12. This batch resumed on `main` at `8fc1611` with the prior Telegram recovery and N-01 fixes in the working tree. The unified API and worker now share image `6273b3b65a64` and Supabase revision `0021`. The disposable upgrade passed through `0025`. The hosted migrations await approval.
+Last updated 2026-12-13. On `main` at `e04d19c`, the unified API and worker share image `6273b3b65a64`. The approved Provider usage rollout reached Supabase revision `0024`. Migration `0025` passed on disposable PostgreSQL and awaits separate rollout approval.
 
 ## Current checkpoint
 
 - **Phase 5** D1 staff approval and D2 evidence grounding passed automated checks. The unified local D3 stack and live citizen-to-staff request/reply round trip passed. Hosted rehearsal and release acceptance remain open.
 - **Pilot work** P15 management, maps and audit exports run on 8000. P16 Analytics Agent and P13/P14 Knowledge Base and Q&A passed in isolation. Their live prerequisites are listed in the handoff.
 - **Regression** 158 tests passed on Windows and 158 on the exact local image. The five capacity tests skipped by default passed separately on Windows. All automated tests used disposable pgvector PostgreSQL.
-- **Manual verification** Chrome and Telegram share [the unified local instance](../README.md#unified-local-instance). Test new synthetic reports through the dedicated bot. Automated fixture tests use disposable PostgreSQL and provider overrides. The online host and exact-revision release CI remain pending.
+- **Manual verification** Chrome verified the Administrator Provider usage page on [the unified local instance](../README.md#unified-local-instance). The restarted Telegram tunnel issued a new public address. See the rollout entry for the current delivery checkpoint. The online host and exact-revision release CI remain pending.
 - **Next** Continue P10 multimedia job provenance while hosted checks and migrations await approval. See [HANDOFF.md](HANDOFF.md) for rollout prerequisites.
 
 | Phase | State | Latest verification |
@@ -30,11 +30,11 @@ Last updated 2026-12-12. This batch resumed on `main` at `8fc1611` with the prio
 | P10. AI jobs and re-analysis | In progress | Typed triage stages, bounded validation retries, stale-lease handling and staff-versioned re-analysis passed. Real Groq processing and version 2 ran on 8000. Broader per-item multimedia provenance and live outage drills remain. |
 | P11. Advisory triage | In progress | Pilot multi-photo grounding, category mismatch hints and Critical review gates passed. Municipal feature flags, broader category coverage and additional live checks remain. |
 | P12. Pilot duplicates | In progress | Durable model-versioned embeddings, scope checks, KB reuse and independent semantic retries passed on disposable PostgreSQL. Live matching, closure delivery and recurrence await the approved rollout. |
-| P13. Municipal Knowledge Base | In progress | FR-55–57 document versioning, administrative lifecycle, parser quarantine, durable ingestion and pgvector indexes passed disposable PostgreSQL checks. Supabase migration and approved municipal content remain pending. |
+| P13. Municipal Knowledge Base | In progress | FR-55–57 document versioning, administrative lifecycle, parser quarantine, durable ingestion and pgvector indexes passed disposable PostgreSQL checks. The schema is present on Supabase. The feature awaits the approved municipal content rollout. |
 | P14. Scoped retrieval and citizen Q&A | In progress | FR-3/58 and E2E-15–18 fixture checks passed for hybrid retrieval, public citations, internal denial, abstention, and draft preservation. The live bot walkthrough requires the approved Knowledge Base rollout. |
 | P15. Management views | In progress | Scoped reassignment, feedback, processing metrics, map views and audit read/export passed in isolation. Chrome on 8000 verified the management panels, staff map, and audit export. Live citizen map and optional approved tiles remain open. See P10 for broader processing provenance. |
 | P16. Analytics Agent | In progress | FR-52–54 and N-10/11 passed on disposable PostgreSQL with an independent SELECT-only login. Provisioning approval and `ANALYTICS_DATABASE_URL` are needed for live answers on 8000. |
-| P17. Operational readiness | In progress | Provider request caps, scoped monthly cost estimates, reuse and five capacity checks passed in isolation. Pilot accessibility, representative live delivery, provider reconciliation, daily backup and hosted drills remain. |
+| P17. Operational readiness | In progress | Provider usage is enabled on the unified instance at `0024`. Chrome verified Administrator access and the demo Reviewer denial. Live request reconciliation, pilot accessibility, representative delivery, daily backup and hosted drills remain. |
 | P18. Pilot acceptance and rollout | In progress | N-01–12 and the E2E-6 restart and replay scenario passed in isolation. The latest image passed the full regression suite. Hosted rehearsal, exact-commit CI, full as-built traceability and mentor sign-off remain. |
 
 Use **Not started**, **In progress**, **Blocked**, or **Verified**. Keep a phase **In progress** while required checks remain pending. Use **Verified** after all required checks have passed.
@@ -280,7 +280,7 @@ Reviewed the original audit, SRS v3.5, the Batch 1–4 walkthroughs and the pres
 
 - **SRS NFR-17.** Added durable daily/monthly Groq request caps and an Admin monthly cost view scoped to the municipality. The worker must reserve an attempt in PostgreSQL before dispatch. A failed or interrupted request still counts, text intake and manual review stay available, and the ledger stores usage metadata without prompts or media. Configured model rates produce saved estimates. Unpriced calls remain visible.
 - **Isolated checks.** `python -B -m pytest -q --tb=short -p no:cacheprovider tests/test_provider_usage.py tests/test_multimedia.py tests/test_triage.py tests/test_migrations.py` passed 50 tests. The final nine provider tests passed separately, including worker municipality attribution, concurrent dispatch caps, period rollover, safe fallback at a zero cap and Admin-only cost review. `alembic upgrade head` and `alembic check` passed at `0024` on disposable PostgreSQL. All provider responses in these runs were fixtures.
-- **Rollout pending.** Supabase remains at `0021`. The worker and Admin view can use these controls after approval to back up the existing schema and apply `0022` through `0024`. Confirm production caps and rates before enabling `GROQ_USAGE_ENABLED`. Monthly reconciliation, the remaining embedding reuse check and hosted readiness evidence remain open.
+- **Rollout at this checkpoint.** Supabase was at `0021`. The subsequent [Provider usage rollout](#2026-12-13-provider-usage-rollout) covers the approved migration, activation, and remaining live checks.
 
 ### P18 local acceptance and authorization
 
@@ -302,6 +302,14 @@ Reviewed the original audit, SRS v3.5, the Batch 1–4 walkthroughs and the pres
 - The capacity rerun measured local p95 of 0.025 s for webhook confirmations, 0.009 s for citizen reads, 0.040 s for the 10,000-report queue and 0.047 s for retrieval. The analytics p90 was 0.046 s.
 - Recreated the local API and worker on the candidate image. Read-only checks confirmed both match the changed source, use the same bot and private Supabase schema at `0021`, and leave the pending-schema features gated. The tunnel container stayed in place. Port 8000 health and staff sign-in entry, HTTPS tunnel health and citizen entry passed. Anonymous private report export returned 401 with `Cache-Control: no-store`. Telegram's read-only check confirmed the existing URL and zero pending updates.
 - Provider controls and the embedding cache need migration approval before activation. A new live provider reconciliation and the pending Telegram walkthroughs remain open. Existing Supabase data and the registered webhook were preserved.
+
+## 2026-12-13 Provider usage rollout
+
+- **NFR-17/NFR-18 backup and rehearsal.** Saved the private `balagh` schema to `.balagh-backups/supabase-balagh-before-provider-usage-20261212T214847Z.dump` with its SHA-256 companion. Restored the archive into network-isolated disposable PostgreSQL 17.12. All 26 table counts matched the exported snapshot. The rehearsal reached `0024` with identical row data in all 25 original application tables. The disposable restore container was removed.
+- **Approved migration.** Applied `0022`–`0024` to Supabase in a transaction, verified the provider table and both indexes, and confirmed the private schema and original application table counts. Supabase is at `0024`. Knowledge and duplicate cache activation remain pending.
+- **Browser and runtime.** Enabled `GROQ_USAGE_ENABLED=true` for the local API and worker. Chrome verified the Administrator link and HTTP 200 at `/staff/provider-usage`, including after the interrupted restart. The demo Reviewer received HTTP 403 before the restart. Request caps and model rates are optional settings and are currently unset.
+- **Isolated regression.** `python -B -m pytest -q --tb=short -p no:cacheprovider tests/test_provider_usage.py tests/test_migrations.py` passed 12 tests on disposable PostgreSQL with fixture provider settings. The existing OpenTelemetry deprecation warning appeared.
+- **Telegram.** After the local services stopped, the same Quick Tunnel container acquired `https://apps-pieces-montgomery-instrument.trycloudflare.com` on restart. The new public health check returned 200. The previous registered domain failed DNS resolution. Approval was requested for the new `/telegram/webhook` target and local tunnel settings. A synthetic voice-note test and live provider reconciliation are pending.
 
 ## Sign-in photograph
 
