@@ -11,9 +11,17 @@ from balagh.analytics_db import (
     grant_analytics_reads,
 )
 from balagh.db import open_database
-from balagh.models import CitizenFeedback, MunicipalAudit, Report, StaffUser
+from balagh.models import (
+    CitizenFeedback,
+    MunicipalAudit,
+    Report,
+    StaffUser,
+    TelegramJob,
+)
+from balagh.worker import deliver_next
 from test_staff import csrf, seed_staff, sign_in
 from test_triage import submit_report
+from test_worker import FakeTelegram
 
 
 @pytest.fixture
@@ -55,6 +63,54 @@ def ask(client, question, **filters):
     return client.post("/api/v1/staff/analytics/ask", json={
         "question": question, "csrf_token": csrf(client.get("/staff")), **filters,
     })
+
+
+def test_durable_analytics_job_retains_scope_and_audits_once(client, chat, sessions, reader):
+    client.app.state.staff_agent_jobs_enabled = True
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    roads_id = submit_report(chat, sessions, category="roads", pilot=True)
+    water_id = submit_report(chat, sessions, pilot=True)
+    with sessions.begin() as session:
+        actor = session.scalars(select(StaffUser)).one()
+        actor_id = actor.id
+        actor.role = "head"
+        actor.department_id = session.get_one(Report, roads_id).provisional_department_id
+        water_department = session.get_one(Report, water_id).provisional_department_id
+    receipt = ask(client, "How many reports?")
+    assert receipt.status_code == 202
+    job_id = receipt.json()["run_id"]
+    location = receipt.headers["Location"]
+    assert client.get(location).status_code == 202
+    sender = FakeTelegram()
+    for _ in range(40):
+        if not deliver_next(sessions, sender, staff_agent_jobs_enabled=True, analytics_reader=reader):
+            break
+    with sessions() as session:
+        job = session.get_one(TelegramJob, job_id)
+        assert job.state == "sent", job.last_error
+    response = client.get(location)
+    assert response.status_code == 200, response.text
+    outcome = response.json()
+    assert outcome["answer"]["summary"]["Reports submitted"] == 1
+    with sessions.begin() as session:
+        job = session.get_one(TelegramJob, job_id)
+        assert job.state == "sent" and job.attempts == 1
+        assert "input" not in job.payload and job.payload["provider"] == "PostgreSQL"
+        audit = session.scalars(select(MunicipalAudit).where(MunicipalAudit.action == "analytics_request")).one()
+        assert audit.after["job_id"] == job_id and audit.after["tools"] == ["report_statistics"]
+        session.get_one(StaffUser, actor_id).department_id = water_department
+    assert client.get(location).status_code == 404
+    other_scope = ask(client, "How many reports?")
+    assert other_scope.status_code == 202
+    with sessions.begin() as session:
+        session.get_one(StaffUser, actor_id).role = "employee"
+    assert deliver_next(sessions, sender, staff_agent_jobs_enabled=True, analytics_reader=reader)
+    with sessions() as session:
+        revoked = session.get_one(TelegramJob, other_scope.json()["run_id"])
+        assert revoked.state == "failed" and revoked.last_error == "Staff access changed."
+        assert "result" not in revoked.payload
+    assert client.get(other_scope.headers["Location"]).status_code == 404
 
 
 def test_registered_analytics_tools_results_limits_and_audit(client, chat, sessions, reader):
@@ -174,7 +230,7 @@ def test_analytics_enforces_row_cap_and_query_time_budget(client, chat, sessions
     submit_report(chat, sessions, category="roads", pilot=True)
     submit_report(chat, sessions, pilot=True)
     monkeypatch.setattr("balagh.analytics.MAX_ANALYTICS_ROWS", 1)
-    monkeypatch.setattr("balagh.staff_analytics.MAX_ANALYTICS_ROWS", 1)
+    monkeypatch.setattr("balagh.analytics_agent.MAX_ANALYTICS_ROWS", 1)
     result = ask(client, "How many reports?").json()["answer"]
     assert result["summary"]["Reports submitted"] == 2 and len(result["rows"]) == 1
     assert "Narrow the filters" in result["limitations"][-1]

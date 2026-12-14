@@ -134,6 +134,7 @@ def test_dashboard_scope_public_history_feedback_and_reopening(client, settings,
             job_id=triage.id, report_version=report.version,
             observations=[], review_reason="private fixture AI review",
         ))
+        report.status = "in_progress"
         record_transition(session, report, "resolved", datetime.now(UTC),
                           action="resolution_submitted", reason="Fixed the synthetic curb.")
     assert client.post(EXCHANGE, headers=HEADERS, json={"token": own}).status_code == 204

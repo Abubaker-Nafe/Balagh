@@ -54,6 +54,9 @@
         {% if request.app.state.groq_usage_enabled %}
         <a href="/staff/provider-usage"{% if request.url.path == '/staff/provider-usage' %} aria-current="page"{% endif %}>Provider usage</a>
         {% endif %}
+        {% if request.app.state.municipal_ai_settings_enabled %}
+        <a href="/staff/ai-settings"{% if request.url.path == '/staff/ai-settings' %} aria-current="page"{% endif %}>AI settings</a>
+        {% endif %}
         <a href="/staff/accounts"{% if request.url.path == '/staff/accounts' %} aria-current="page"{% endif %}>Staff accounts</a>
         <a href="/staff/categories"{% if request.url.path == '/staff/categories' %} aria-current="page"{% endif %}>Categories</a>
         {% if request.app.state.knowledge_base_enabled %}

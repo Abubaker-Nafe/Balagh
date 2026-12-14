@@ -1,8 +1,7 @@
 x-balagh: &balagh
   build:
     context: .
-    args:
-      BALAGH_BUILD_EMBEDDINGS: ${BALAGH_BUILD_EMBEDDINGS:-false}
+    target: api
   image: balagh:local
   env_file: .env
 
@@ -47,7 +46,16 @@ services:
 
   worker:
     <<: *balagh
+    image: balagh-worker:local
+    build:
+      context: .
+      target: worker
+      args:
+        BALAGH_BUILD_EMBEDDINGS: ${BALAGH_BUILD_EMBEDDINGS:-false}
     command: ["python", "-m", "balagh.worker"]
+    volumes:
+      - jenin_model_cache:/opt/balagh/e5
+      - ./knowledge_base/jenin:/app/knowledge_base/jenin:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -62,3 +70,4 @@ services:
 
 volumes:
   postgres_data:
+  jenin_model_cache:

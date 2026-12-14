@@ -1,7 +1,26 @@
-from sqlalchemy import DateTime, and_, case, cast, func, literal, or_, select, true
+from sqlalchemy import (
+    DateTime,
+    String,
+    and_,
+    case,
+    cast,
+    func,
+    literal,
+    or_,
+    select,
+    true,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 
-from balagh.models import CitizenFeedback, Report, ReportEvent, TelegramJob
+from balagh.media_progress import MEDIA_ATTEMPTS_FIELD
+from balagh.models import (
+    CitizenFeedback,
+    MunicipalAudit,
+    Report,
+    ReportEvent,
+    TelegramJob,
+)
+from balagh.triage.review import APPLIED, DISMISSED
 
 FEEDBACK_THEMES = {
     "Timing": ("delay", "wait", "quick", "slow", "تأخير", "انتظار", "سريع", "بطيء"),
@@ -14,6 +33,7 @@ TRIAGE_STAGE_LABELS = {
     "lexical_duplicates": "Text and location matching",
     "semantic_duplicates": "Semantic matching",
 }
+MEDIA_STAGE_LABELS = {"transcribe": "Voice transcription", "observe_photo": "Photo observation"}
 
 
 def reassignment_metrics(session, conditions) -> dict:
@@ -70,43 +90,72 @@ def feedback_metrics(session, conditions) -> dict:
 
 
 def processing_metrics(session, conditions) -> dict:
-    # Stage durations are available for checkpointed triage only. Older jobs
-    # and photo jobs contribute to job counts without a fabricated duration.
-    checkpoints = TelegramJob.payload["triage_progress"]["stages"]
+    reports = select(Report.id, Report.draft_id).where(*conditions).cte("processing_reports")
+    job_columns = (TelegramJob.kind, TelegramJob.state, TelegramJob.payload)
+    jobs = (
+        select(*job_columns)
+        .join(reports, TelegramJob.report_id == reports.c.id)
+        .where(TelegramJob.kind.in_(("observe_photo", "triage")))
+        .union_all(
+            select(*job_columns)
+            .join(reports, TelegramJob.payload["draft_id"].astext == func.replace(
+                cast(reports.c.draft_id, String), "-", "",
+            ))
+            .where(TelegramJob.kind == "transcribe")
+        )
+        .cte("processing_jobs")
+    )
+    checkpoints = jobs.c.payload["triage_progress"]["stages"]
     stages = func.jsonb_each(case(
         (func.jsonb_typeof(checkpoints) == "object", checkpoints),
         else_=cast(literal("{}"), JSONB),
     )).table_valued("key", "value").lateral()
-    stage_state = stages.c.value.op("->>")("state")
-    stage_seconds = func.extract(
-        "epoch",
-        cast(stages.c.value.op("->>")("finished_at"), DateTime(timezone=True))
-        - cast(stages.c.value.op("->>")("started_at"), DateTime(timezone=True)),
+    history = jobs.c.payload[MEDIA_ATTEMPTS_FIELD]
+    attempts = func.jsonb_array_elements(case(
+        (func.jsonb_typeof(history) == "array", history),
+        else_=cast(literal("[]"), JSONB),
+    )).table_valued("value").lateral()
+    triage_state = stages.c.value.op("->>")("state")
+    media_state = attempts.c.value.op("->>")("state")
+    runs = (
+        select(
+            stages.c.key.label("stage"),
+            (triage_state == "failed").label("failed"),
+            triage_state.in_(("running", "retrying")).label("pending"),
+            case((triage_state.in_(("succeeded", "failed")), elapsed_seconds(stages.c.value))).label("seconds"),
+        )
+        .select_from(jobs.join(stages, true()))
+        .where(jobs.c.kind == "triage", stages.c.key.in_(TRIAGE_STAGE_LABELS))
+        .union_all(
+            select(
+                jobs.c.kind,
+                media_state.in_(("failed", "retrying", "lease_expired")),
+                media_state == "running",
+                case((media_state.in_(("succeeded", "failed", "retrying")), elapsed_seconds(attempts.c.value))),
+            )
+            .select_from(jobs.join(attempts, true()))
+            .where(jobs.c.kind.in_(MEDIA_STAGE_LABELS))
+        )
+        .subquery()
     )
     rows = session.execute(
         select(
-            stages.c.key,
+            runs.c.stage,
             func.count().label("runs"),
-            func.count().filter(stage_state == "failed").label("failed"),
-            func.count().filter(stage_state.in_(("running", "retrying"))).label("pending"),
-            func.avg(stage_seconds).filter(stage_state.in_(("succeeded", "failed"))).label("average_seconds"),
+            func.count().filter(runs.c.failed).label("failed"),
+            func.count().filter(runs.c.pending).label("pending"),
+            func.avg(runs.c.seconds).label("average_seconds"),
         )
-        .select_from(TelegramJob)
-        .join(Report, Report.id == TelegramJob.report_id)
-        .join(stages, true())
-        .where(*conditions, TelegramJob.kind == "triage", stages.c.key.in_(TRIAGE_STAGE_LABELS))
-        .group_by(stages.c.key)
-        .order_by(stages.c.key)
+        .group_by(runs.c.stage)
+        .order_by(runs.c.stage)
     ).all()
     job_counts = session.execute(
         select(
             func.count().label("jobs"),
-            func.count().filter(TelegramJob.state == "failed").label("failed"),
-            func.count().filter(TelegramJob.state.in_(("pending", "sending"))).label("pending"),
+            func.count().filter(jobs.c.state == "failed").label("failed"),
+            func.count().filter(jobs.c.state.in_(("pending", "sending"))).label("pending"),
         )
-        .select_from(TelegramJob)
-        .join(Report, Report.id == TelegramJob.report_id)
-        .where(*conditions, TelegramJob.kind.in_(("observe_photo", "triage")))
+        .select_from(jobs)
     ).mappings().one()
     decisions = dict(session.execute(
         select(ReportEvent.action, func.count())
@@ -114,16 +163,32 @@ def processing_metrics(session, conditions) -> dict:
         .where(*conditions, ReportEvent.action.in_(("triage_accepted", "triage_edited", "triage_dismissed")))
         .group_by(ReportEvent.action)
     ).all())
+    suggestion_counts = dict(session.execute(
+        select(MunicipalAudit.action, func.count())
+        .join(Report, and_(
+            Report.id == MunicipalAudit.subject_id, Report.municipality_id == MunicipalAudit.municipality_id,
+        ))
+        .where(*conditions, MunicipalAudit.action.in_((APPLIED, DISMISSED)))
+        .group_by(MunicipalAudit.action)
+    ).all())
+    labels = TRIAGE_STAGE_LABELS | MEDIA_STAGE_LABELS
     return {
         "jobs": job_counts["jobs"], "pending": job_counts["pending"], "failed": job_counts["failed"],
         "stages": [
             {
-                "label": TRIAGE_STAGE_LABELS[row.key], "runs": row.runs,
+                "label": labels[row.stage], "runs": row.runs,
                 "failed": row.failed, "pending": row.pending,
                 "average_seconds": round(float(row.average_seconds), 2) if row.average_seconds is not None else None,
             }
             for row in rows
         ],
-        "applied": decisions.get("triage_accepted", 0), "dismissed": decisions.get("triage_dismissed", 0),
+        "applied": decisions.get("triage_accepted", 0) + suggestion_counts.get(APPLIED, 0),
+        "dismissed": decisions.get("triage_dismissed", 0) + suggestion_counts.get(DISMISSED, 0),
         "edited": decisions.get("triage_edited", 0),
     }
+
+
+def elapsed_seconds(record):
+    started = cast(record.op("->>")("started_at"), DateTime(timezone=True))
+    finished = cast(record.op("->>")("finished_at"), DateTime(timezone=True))
+    return func.extract("epoch", finished - started)

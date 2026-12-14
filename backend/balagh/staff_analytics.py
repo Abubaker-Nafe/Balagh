@@ -1,28 +1,22 @@
-import re
 from datetime import UTC, datetime
-from hashlib import sha256
 from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import Field
 from sqlalchemy import select
 
-from balagh.analytics import (
-    MAX_ANALYTICS_ROWS,
-    MAX_QUESTION_LENGTH,
-    OUT_OF_SCOPE,
-    TOOLS,
-    ToolName,
-    choose_tool,
-    infer_category,
-    run_tool,
-    select_window,
+from balagh.analytics import MAX_QUESTION_LENGTH, ToolName
+from balagh.analytics_agent import (
+    AnalyticsOutcome,
+    audit_analytics,
+    denied_analytics,
+    evaluate_analytics,
 )
 from balagh.analytics_db import AnalyticsUnavailable
 from balagh.db import municipal_categories
-from balagh.knowledge_ingestion import search_text
 from balagh.management import ReportFilters
-from balagh.models import Department, MunicipalAudit
+from balagh.models import Department
 from balagh.permissions import staff_can
 from balagh.staff import (
     DatabaseSession,
@@ -32,14 +26,11 @@ from balagh.staff import (
     templates,
     verify_csrf,
 )
+from balagh.staff_agent_jobs import queue_staff_agent, staff_agent_run
 
 router = APIRouter(prefix="/staff")
 api_router = APIRouter(prefix="/api/v1/staff/analytics")
 FilterQuery = Annotated[ReportFilters, Query()]
-SENSITIVE = re.compile(
-    r"\b(?:[A-Za-z]+://\S+|[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|[A-Za-z0-9_-]{24,})\b"
-    r"|(?<!\w)\+?\d[\d .()-]{6,}\d(?!\w)"
-)
 
 
 class AnalyticsRequest(ReportFilters):
@@ -50,90 +41,35 @@ class AnalyticsRequest(ReportFilters):
         return ReportFilters.model_validate(self.model_dump(exclude={"question", "csrf_token"}))
 
 
-class AnalyticsOutcome(BaseModel):
-    status: str
-    message: str
-    tool: ToolName | None = None
-    answer: dict | None = None
-
-
-def write_analytics_audit(session, reviewer, question: str, outcome: AnalyticsOutcome) -> None:
-    display = "[redacted request]" if OUT_OF_SCOPE.search(search_text(question)) else SENSITIVE.sub(
-        "[redacted]", " ".join(question.replace("\x00", "").split()),
-    )
-    answer = outcome.answer or {}
-    session.add(MunicipalAudit(
-        municipality_id=reviewer.municipality_id, actor_id=reviewer.id, action="analytics_request",
-        subject_id=reviewer.id, before={}, after={
-            "question": display, "question_sha256": sha256(question.encode()).hexdigest(),
-            "tools": [outcome.tool] if outcome.tool else [], "status": outcome.status,
-            "date_range": answer.get("date_range"), "filters": answer.get("filters"),
-            "summary": {"rows": len(answer.get("rows", ())), "metrics": answer.get("summary", {}),
-                        "message": outcome.message},
-        },
-    ))
-    session.commit()
+def require_analytics_request(session: DatabaseSession, reviewer: Reviewer, question: str) -> None:
+    if not staff_can(reviewer, "view_workload"):
+        outcome = AnalyticsOutcome(status="denied", message="Analytics requires a Head or Administrator.")
+        audit_analytics(session, reviewer.municipality_id, reviewer.id, question, outcome)
+        session.commit()
+        raise HTTPException(status_code=403, detail=outcome.message)
 
 
 def analytics_outcome(
     request: Request, session: DatabaseSession, reviewer: Reviewer, question: str, filters: ReportFilters, *,
     tool: ToolName | None = None,
 ) -> AnalyticsOutcome:
-    requested = tool or choose_tool(question)
-    if not staff_can(reviewer, "view_workload"):
-        outcome = AnalyticsOutcome(status="denied", message="Analytics requires a Head or Administrator.")
-        write_analytics_audit(session, reviewer, question, outcome)
-        raise HTTPException(status_code=403, detail=outcome.message)
-    if requested is None:
-        outcome = AnalyticsOutcome(
-            status="refused", message="Ask about scoped report counts, workload, overdue reports, hotspots, categories, or feedback.",
+    require_analytics_request(session, reviewer, question)
+    try:
+        outcome = evaluate_analytics(
+            request.app.state.analytics_reader, reviewer, question, filters, datetime.now(UTC), tool=tool,
         )
-    else:
-        now = datetime.now(UTC)
-        try:
-            window = select_window(question, filters, reviewer, now.date())
-            reader = request.app.state.analytics_reader
-            if reader is None:
-                raise AnalyticsUnavailable("The read-only analytics connection is not configured.")
-            with reader.open() as query:
-                if tool is None and requested != "department_workload":
-                    window = infer_category(query, window, question, reviewer)
-                result = run_tool(query, requested, window, reviewer, now)
-            title, source, definition = TOOLS[requested]
-            limitations = [
-                "Counts use reports within your current authorization and the displayed submission dates.",
-                "Dates selected in the form take precedence over dates in the question.",
-            ]
-            if requested == "report_statistics":
-                limitations.append("Timing excludes missing milestones and review time waiting for the citizen.")
-            if requested == "feedback_analysis":
-                limitations.append("A comment may match multiple topics. Individual comments are excluded.")
-            if len(result.rows) > MAX_ANALYTICS_ROWS:
-                limitations.append("The result lists the first 1,000 rows. Narrow the filters to see additional rows.")
-            outcome = AnalyticsOutcome(
-                status="answered", message=title, tool=requested, answer={
-                    "data_source": source, "definition": definition, "limitations": limitations,
-                    "date_range": {"from": window.first_day.isoformat(), "to": window.last_day.isoformat()},
-                    "comparison": {"from": result.comparison.first_day.isoformat(), "to": result.comparison.last_day.isoformat()}
-                    if result.comparison else None,
-                    "filters": {
-                        "department_id": reviewer.department_id if reviewer.role == "head" else filters.department_id or None,
-                        "category": window.filters.category or None, "status": filters.status or None,
-                    },
-                    "columns": result.columns, "rows": result.rows[:MAX_ANALYTICS_ROWS], "summary": result.summary,
-                },
-            )
-        except AnalyticsUnavailable as error:
-            outcome = AnalyticsOutcome(status="unavailable", message=str(error))
-        except HTTPException as error:
-            outcome = AnalyticsOutcome(status="denied", message=str(error.detail))
-            write_analytics_audit(session, reviewer, question, outcome)
-            raise
-    write_analytics_audit(session, reviewer, question, outcome)
+    except AnalyticsUnavailable as error:
+        outcome = AnalyticsOutcome(status="unavailable", message=str(error))
+    except HTTPException as error:
+        audit_analytics(session, reviewer.municipality_id, reviewer.id, question, denied_analytics(error))
+        session.commit()
+        raise
+    audit_analytics(session, reviewer.municipality_id, reviewer.id, question, outcome)
+    session.commit()
     return outcome
 
 
-def analytics_page(request, session, reviewer, *, form=None, outcome=None, status_code=200):
+def analytics_page(request, session, reviewer, *, form=None, outcome=None, status_code=200, job=None):
     categories = municipal_categories(session, reviewer.municipality_id)
     departments = []
     if reviewer.role == "admin":
@@ -142,7 +78,7 @@ def analytics_page(request, session, reviewer, *, form=None, outcome=None, statu
         ).order_by(Department.name)).all()
     form = form or ReportFilters()
     return templates.TemplateResponse(request, "analytics.html", {
-        "reviewer": reviewer, "form": form, "outcome": outcome,
+        "reviewer": reviewer, "form": form, "outcome": outcome, "job": job,
         "categories": categories, "departments": departments,
         "available": request.app.state.analytics_reader is not None,
     }, status_code=status_code)
@@ -160,6 +96,9 @@ def analytics_form(
     form: Annotated[AnalyticsRequest, Form()],
 ):
     verify_csrf(request, form.csrf_token)
+    if request.app.state.staff_agent_jobs_enabled:
+        run_id = queue_analytics_run(session, reviewer, form)
+        return RedirectResponse(f"/staff/analytics/runs/{run_id}", status_code=303)
     outcome = analytics_outcome(request, session, reviewer, form.question, form.report_filters())
     return analytics_page(request, session, reviewer, form=form, outcome=outcome,
                           status_code=503 if outcome.status == "unavailable" else 200)
@@ -168,10 +107,43 @@ def analytics_form(
 @api_router.post("/ask")
 def analytics_ask(request: Request, session: DatabaseSession, reviewer: Reviewer, form: AnalyticsRequest) -> AnalyticsOutcome:
     verify_csrf(request, form.csrf_token)
+    if request.app.state.staff_agent_jobs_enabled:
+        run_id = queue_analytics_run(session, reviewer, form)
+        location = f"/api/v1/staff/analytics/runs/{run_id}"
+        return JSONResponse(
+            {"status": "pending", "run_id": run_id, "location": location},
+            status_code=202, headers={"Location": location},
+        )
     result = analytics_outcome(request, session, reviewer, form.question, form.report_filters())
     if result.status == "unavailable":
         raise HTTPException(status_code=503, detail=result.message)
     return result
+
+
+def queue_analytics_run(session: DatabaseSession, reviewer: Reviewer, form: AnalyticsRequest) -> int:
+    require_analytics_request(session, reviewer, form.question)
+    job = queue_staff_agent(session, reviewer, "staff_analytics", form.question, filters=form.report_filters())
+    run_id = job.id
+    session.commit()
+    return run_id
+
+
+@router.get("/analytics/runs/{job_id:int}")
+def analytics_run(request: Request, session: DatabaseSession, reviewer: PageReviewer, job_id: int):
+    job = staff_agent_run(session, reviewer, "staff_analytics", job_id)
+    outcome = AnalyticsOutcome.model_validate(job.payload["result"]) if job.state == "sent" else None
+    return analytics_page(request, session, reviewer, outcome=outcome, job=job)
+
+
+@api_router.get("/runs/{job_id:int}")
+def analytics_api_run(session: DatabaseSession, reviewer: Reviewer, job_id: int) -> AnalyticsOutcome:
+    job = staff_agent_run(session, reviewer, "staff_analytics", job_id)
+    if job.state == "sent":
+        return AnalyticsOutcome.model_validate(job.payload["result"])
+    return JSONResponse(
+        {"status": job.state, "attempts": job.attempts, "error": job.last_error},
+        status_code=503 if job.state == "failed" else 202,
+    )
 
 
 @api_router.get("/overview")

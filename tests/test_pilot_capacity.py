@@ -1,6 +1,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from itertools import count
 from math import ceil
 from secrets import token_urlsafe
 from time import perf_counter
@@ -15,11 +16,16 @@ from balagh.knowledge_ingestion import MODEL_VERSION, embed_texts
 from balagh.knowledge_models import KnowledgeDocument, KnowledgeVersion
 from balagh.knowledge_retrieval import retrieve
 from balagh.models import CitizenWebSession
+from balagh.triage.workflow import TriageWorkflow
 from balagh.web import create_app
 from balagh.website_links import token_hash
+from balagh.worker import deliver_next
+from conftest import DemoChat
 from test_analytics import analytics_url, reader  # noqa: F401
 from test_knowledge import FixtureKnowledgeEmbeddings
 from test_staff import seed_staff, sign_in
+from test_triage import FixtureEvidence
+from test_worker import FakeTelegram
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("BALAGH_RUN_CAPACITY") != "1",
@@ -28,6 +34,7 @@ pytestmark = pytest.mark.skipif(
 REPORTS = 10_000
 CITIZENS = 5_000
 SAMPLES = 12
+TRIAGE_JOBS = 60
 
 
 @pytest.fixture
@@ -176,3 +183,37 @@ def test_read_only_analytics_at_10k_reports(client, sessions, seeded_reports):
     print(f"NFR-6 local synthetic analytics: p90={elapsed:.3f}s, {SAMPLES} reads.")
     assert last.json()["answer"]["summary"]["Reports submitted"] == REPORTS
     assert elapsed <= 15
+
+
+def test_post_commit_triage_latency_and_worker_throughput(settings, sessions, seeded_reports):
+    pilot = settings.model_copy(update={"pilot_workflow_enabled": True})
+    with TestClient(create_app(pilot)) as client:
+        chat = DemoChat(client, sessions, count(1))
+        for _ in range(TRIAGE_JOBS):
+            assert chat.post(chat.callback(chat.confirmation("roads"))).status_code == 200
+
+    with sessions() as session:
+        queued = session.scalar(text("SELECT count(*) FROM telegram_jobs WHERE state = 'pending'"))
+    evidence = FixtureEvidence()
+    triage = TriageWorkflow(evidence)
+    sender = FakeTelegram()
+    started = perf_counter()
+    for _ in range(queued):
+        assert deliver_next(sessions, sender, triage=triage)
+    elapsed = perf_counter() - started
+
+    with sessions() as session:
+        latencies = session.scalars(text("""
+            SELECT EXTRACT(epoch FROM (job.sent_at - report.created_at)) AS seconds
+            FROM telegram_jobs AS job
+            JOIN reports AS report ON report.id = job.report_id
+            JOIN triage_analyses AS analysis ON analysis.job_id = job.id
+            WHERE job.kind = 'triage' AND job.state = 'sent'
+            ORDER BY seconds
+        """)).all()
+    assert len(latencies) == len(evidence.received) == TRIAGE_JOBS
+    p90 = latencies[ceil(TRIAGE_JOBS * 0.90) - 1]
+    jobs_per_hour = TRIAGE_JOBS * 3600 / elapsed
+    print(f"NFR-4/13 local fixture triage: p90={p90:.3f}s, {TRIAGE_JOBS} jobs in {elapsed:.3f}s ({jobs_per_hour:.1f}/hour).")
+    assert 0 <= p90 <= 180
+    assert jobs_per_hour >= 60

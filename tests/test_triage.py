@@ -7,9 +7,11 @@ from PIL import Image
 from sqlalchemy import func, select
 
 from balagh.jobs import JobError, queue_triage
+from balagh.media_progress import finish_media_attempt, start_media_attempt
 from balagh.models import (
     Department,
     DuplicateCandidate,
+    MunicipalAISettings,
     Municipality,
     PolicyRule,
     Report,
@@ -22,6 +24,7 @@ from balagh.models import (
 )
 from balagh.triage.checkpoints import TriageCheckpoints, read_progress
 from balagh.triage.evidence import Finding, GroqEvidenceProvider
+from balagh.triage.provenance import read_suggestion_provenance
 from balagh.triage.store import latest_triage_job, prepare_triage
 from balagh.triage.workflow import OBSERVATIONS, TriageResult, TriageWorkflow
 from balagh.worker import (
@@ -85,7 +88,7 @@ def submit_report(
         return session.scalar(select(Report.id).order_by(Report.id.desc()).limit(1))
 
 
-def finish_photo(sessions, report_id, text, *, position=1):
+def finish_photo(sessions, report_id, text, *, position=1, model=None):
     jpeg = BytesIO()
     Image.new("RGB", (32, 24), "#dedede").save(jpeg, format="JPEG")
     with sessions.begin() as session:
@@ -102,15 +105,52 @@ def finish_photo(sessions, report_id, text, *, position=1):
             )
         ).one()
         photo_job.state = "sent"
+        if model:
+            now = datetime.now(UTC)
+            photo_job.attempts = 1
+            start_media_attempt(photo_job, now, "Fixture vision", model)
+            finish_media_attempt(photo_job, now, "succeeded")
 
 
-def run_worker(sessions, evidence, *, embeddings=None, evidence_model=None):
-    workflow = TriageWorkflow(evidence, embeddings, evidence_model=evidence_model)
+def run_worker(sessions, evidence, *, embeddings=None, evidence_model=None, embedding_model=None):
+    workflow = TriageWorkflow(
+        evidence, embeddings, evidence_model=evidence_model, embedding_model=embedding_model,
+    )
     telegram = FakeTelegram()
     for _ in range(40):
         if not deliver_next(sessions, telegram, triage=workflow):
             return
     pytest.fail("The worker did not finish the ready triage jobs")
+
+
+def test_paused_evidence_and_embeddings_leave_lexical_matching_and_staff_authority(chat, sessions):
+    earlier_id = submit_report(chat, sessions)
+    report_id = submit_report(chat, sessions)
+    with sessions.begin() as session:
+        session.add(MunicipalAISettings(
+            municipality_id="demo", evidence_and_priority=False, semantic_duplicates=False,
+        ))
+
+    class UnexpectedEmbeddings:
+        def embed(self, texts):
+            pytest.fail("Paused semantic matching must not call the provider")
+
+    evidence = FixtureEvidence(("water_leak", 1, "present"))
+    workflow = TriageWorkflow(evidence, UnexpectedEmbeddings())
+    sender = FakeTelegram()
+    while deliver_next(sessions, sender, triage=workflow, municipal_ai_settings_enabled=True):
+        pass
+    assert not evidence.received
+    with sessions() as session:
+        report = session.get_one(Report, report_id)
+        assert report.priority is None and report.department_id is None
+        job = latest_triage_job(session, report_id)
+        assert set(read_progress(job).stages) == {"lexical_duplicates"}
+        analysis = session.get_one(TriageAnalysis, job.id)
+        assert "paused" in analysis.review_reason and analysis.policy_rule_id is None
+        assert session.scalar(select(DuplicateCandidate.matched_report_id).where(
+            DuplicateCandidate.analysis_id == job.id,
+        )) == earlier_id
 
 
 class TriageResponses:
@@ -355,6 +395,9 @@ def test_supported_priority_uses_separate_evidence_and_requires_staff_apply(
         rule = session.get_one(PolicyRule, analysis.policy_rule_id)
         assert (rule.version, rule.section, rule.priority) == ("1.0", "3.1", "high")
         assert session.get_one(Department, analysis.department_id).code == "water"
+        provenance = read_suggestion_provenance(session.get_one(TelegramJob, analysis.job_id))
+        assert provenance.submitted_category == "water"
+        assert session.get_one(ReportCategory, provenance.category_id).code == "water"
         assert {
             item["fact"]: (item["source"], item["quote"])
             for item in analysis.observations
@@ -382,6 +425,7 @@ def test_supported_priority_uses_separate_evidence_and_requires_staff_apply(
     endpoint = f"{path}/triage/{analysis_id}/decision"
     assert "Pending review" in page.text and "Apply suggestion" in page.text
     assert "Official department" in page.text and "Provisional: Water" in page.text
+    assert "Municipal category mapping" in page.text and "Priority evidence" in page.text
     assert "Run again" not in page.text
     form = {"decision": "accept", "version": 1, "csrf_token": csrf(page)}
     with ThreadPoolExecutor(max_workers=2) as callers:
@@ -443,6 +487,7 @@ def test_f17_worker_keeps_unrelated_photo_visible_without_a_priority_to_apply(
     path = f"/staff/reports/{report_id}"
     page = client.get(path)
     assert "Cedar School" in page.text and "Olive School" in page.text
+    assert "Priority evidence" not in page.text
     assert (
         "Apply suggestion" not in page.text
         and "Apply suggested department" in page.text
@@ -609,6 +654,21 @@ def test_pending_decision_requires_reviewer_and_report_scope(chat, client, sessi
             "The only route for emergency vehicles is blocked.",
             [("emergency_route_blocked", 2, "present")],
             "does not establish",
+        ),
+        (
+            "The only route for emergency vehicles may be blocked by a pothole in the road at Cedar School.",
+            None,
+            [("emergency_route_blocked", 1, "present"), ("road_damage", 1, "present")],
+            "mentions a school",
+        ),
+        (
+            (
+                "The only route for emergency vehicles is blocked by a pothole in the road at Cedar School. "
+                "The only route for emergency vehicles is open."
+            ),
+            None,
+            [("emergency_route_blocked", 1, "present"), ("road_damage", 1, "present")],
+            "evidence conflicts",
         ),
         (
             "A pothole in the road at the school entrance of cedar school.",

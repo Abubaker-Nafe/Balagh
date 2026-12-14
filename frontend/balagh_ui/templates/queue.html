@@ -21,6 +21,16 @@
   </dl>
 </header>
 
+{% if head_queue_entries %}
+<form method="post" action="/staff/queue/enter" id="head-queue-entry">
+  <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+  <input type="hidden" name="page" value="{{ page }}">
+  {% for report in head_queue_entries %}<input type="hidden" name="entries" value="{{ report.id }}:{{ report.status_version }}">{% endfor %}
+  <button type="submit" class="secondary-button">Start review for new reports on this page</button>
+</form>
+<script type="module" src="/static/head-queue.js"></script>
+{% endif %}
+
 {% if has_waiting or can_verify %}
 <nav class="category-filter" aria-label="Queue views">
   <a href="/staff"{% if not queue_view %} aria-current="page"{% endif %}>Active reports</a>

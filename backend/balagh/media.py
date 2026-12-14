@@ -1,10 +1,11 @@
 from base64 import b64encode
 from dataclasses import dataclass
 from io import BytesIO
-from typing import Protocol
+from typing import Annotated, Protocol
 
 import httpx
 from PIL import Image, ImageOps
+from pydantic import StringConstraints, TypeAdapter, ValidationError
 
 from balagh.config import DEFAULT_PILOT_IMAGE_BYTES, Settings
 from balagh.groq import GroqClient
@@ -18,6 +19,10 @@ MAX_PHOTO_PIXELS = 4_000_000
 MAX_DESCRIPTION_LENGTH = 1000
 PILOT_IMAGE_FORMATS = ("JPEG", "PNG", "WEBP")
 PILOT_IMAGE_MIME_TYPES = frozenset(("image/jpeg", "image/png", "image/webp"))
+media_text = TypeAdapter(Annotated[str, StringConstraints(
+    strict=True, strip_whitespace=True, min_length=1, max_length=MAX_DESCRIPTION_LENGTH,
+    pattern=r"^[^\x00]*$",
+)])
 
 
 class FileDownloader(Protocol):
@@ -30,11 +35,18 @@ class MediaProvider(Protocol):
     def observe(self, jpeg: bytes) -> str: ...
 
 
+@dataclass(frozen=True)
+class MediaModels:
+    provider: str
+    transcription: str
+    vision: str
+
+
 def checked_text(value: object, operation: str) -> str:
-    text = value.strip() if isinstance(value, str) else ""
-    if not text or len(text) > MAX_DESCRIPTION_LENGTH or "\x00" in text:
-        raise JobError(f"{operation} returned unusable text", retryable=False)
-    return text
+    try:
+        return media_text.validate_python(value)
+    except ValidationError:
+        raise JobError(f"{operation} returned unusable text") from None
 
 
 def validated_photo(data: bytes, *, max_bytes: int, pilot: bool) -> bytes:
@@ -69,6 +81,7 @@ class MediaProcessor:
     files: FileDownloader
     provider: MediaProvider
     pilot_image_max_bytes: int = DEFAULT_PILOT_IMAGE_BYTES
+    models: MediaModels | None = None
 
     def transcribe(self, file_id: str) -> str:
         audio = self.files.download_file(file_id, MAX_VOICE_BYTES)
@@ -88,18 +101,17 @@ class GroqMediaProvider:
         self, settings: Settings, client: httpx.Client, usage: GroqUsage | None = None,
     ) -> None:
         self._groq = GroqClient(settings.groq_api_key.get_secret_value(), client, usage)
-        self._asr_model = settings.groq_asr_model
-        self._vision_model = settings.groq_vision_model
+        self.models = MediaModels("Groq", settings.groq_asr_model, settings.groq_vision_model)
         self._asr_response_format = "verbose_json" if usage is not None else "json"
 
     def transcribe(self, audio: bytes) -> str:
         response = self._groq.post(
             "audio/transcriptions",
             operation="transcription",
-            model=self._asr_model,
+            model=self.models.transcription,
             files={"file": ("voice.ogg", audio, "audio/ogg")},
             data={
-                "model": self._asr_model,
+                "model": self.models.transcription,
                 "language": "ar",
                 "response_format": self._asr_response_format,
                 "temperature": "0",
@@ -110,7 +122,7 @@ class GroqMediaProvider:
     def observe(self, jpeg: bytes) -> str:
         image_url = "data:image/jpeg;base64," + b64encode(jpeg).decode("ascii")
         payload = {
-            "model": self._vision_model,
+            "model": self.models.vision,
             "max_completion_tokens": 1024,
             "temperature": 0.7,
             "messages": [

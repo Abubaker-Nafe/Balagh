@@ -1,10 +1,10 @@
 # Demo municipal priority policy
 
-Version 1.0. This policy is for Balagh's synthetic road and water reports. The worker records automatic approval when the current report supports the rule. Staff review unresolved cases.
+Version 1.0. This policy is for Balagh's synthetic road and water reports. The worker records recommendations for authorized staff review. Staff set the official priority.
 
 ## 1. Applying the rules
 
-Use the most urgent rule whose full conditions are supported by the report evidence. Keep the confirmed description and AI photo observation as separate evidence sources. A photo observation can support a visible condition and is subject to staff review. Insufficient or conflicting evidence calls for manual review. A school reference alone leaves the impact on access unresolved.
+Use the most urgent rule whose full conditions are supported by the report evidence. Keep the confirmed description and AI photo observation as separate evidence sources. A photo observation can support a visible condition and is subject to staff review. Insufficient or conflicting evidence calls for manual review. A school reference alone leaves school access unresolved. A clearly blocked sole emergency route can support Critical even if school access is unresolved.
 
 ## 2. Emergency access
 

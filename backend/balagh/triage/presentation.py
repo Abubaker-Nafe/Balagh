@@ -1,3 +1,4 @@
+from pydantic import ValidationError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -12,13 +13,21 @@ from balagh.models import (
     TelegramJob,
     TriageAnalysis,
 )
-from balagh.permissions import report_scope, staff_can
+from balagh.permissions import (
+    can_decide_pilot_suggestions,
+    can_review_pilot_field,
+    report_scope,
+    staff_can,
+)
 from balagh.triage.checkpoints import read_progress
+from balagh.triage.provenance import find_category_hint, read_suggestion_provenance
+from balagh.triage.review import reviewed_report_version, suggestion_decisions
 from balagh.triage.store import (
     duplicate_eligibility,
     latest_triage_job,
     suggestion_is_current,
 )
+from balagh.triage.workflow import OBSERVATIONS
 
 STAGE_LABELS = {
     "evidence": "Evidence extraction",
@@ -26,7 +35,10 @@ STAGE_LABELS = {
     "lexical_duplicates": "Location and text matching",
     "semantic_duplicates": "Semantic duplicate matching",
 }
-FACT_CATEGORIES = {"water_leak": "water", "road_damage": "roads"}
+
+
+def referenced_observations(observations: list[dict], indexes: list[int]) -> list[dict]:
+    return [observations[index] for index in indexes if 0 <= index < len(observations)]
 
 
 def critical_escalation_ids(session: Session, reports: list[Report]) -> set[int]:
@@ -56,12 +68,16 @@ def critical_escalation_ids(session: Session, reports: list[Report]) -> set[int]
         .join(TriageAnalysis, TriageAnalysis.job_id == latest.c.job_id)
         .join(PolicyRule, PolicyRule.id == TriageAnalysis.policy_rule_id)
         .where(TelegramJob.state == "sent", PolicyRule.priority == "critical", ~decided)
-    )
-    return official | {
-        report.id
-        for report, analysis, policy in rows
-        if suggestion_is_current(session, report, analysis, policy, lock_mapping=False)
-    }
+    ).all()
+    reviews = suggestion_decisions(session, [report.id for report, _, _ in rows])
+    for report, analysis, policy in rows:
+        fields = reviews.get((report.id, analysis.job_id), {})
+        if "priority" not in fields and suggestion_is_current(
+            session, report, analysis, policy, lock_mapping=False,
+            expected_version=reviewed_report_version(analysis, fields),
+        ):
+            official.add(report.id)
+    return official
 
 
 def triage_context(session: Session, report: Report, staff: StaffUser) -> dict:
@@ -90,10 +106,12 @@ def triage_context(session: Session, report: Report, staff: StaffUser) -> dict:
         .order_by(DuplicateDecision.created_at.desc())
     ).all()
     progress = read_progress(job) if job else None
+    reviews = suggestion_decisions(session, [report.id]) if report.pilot_workflow and job else {}
     context = {
         "job": job,
         "analysis": analysis,
         "duplicates": decisions,
+        "suggestion_history": {analysis_id: fields for (_, analysis_id), fields in reviews.items()},
         "stages": [
             (label, progress.stages[name])
             for name, label in STAGE_LABELS.items()
@@ -136,50 +154,77 @@ def triage_context(session: Session, report: Report, staff: StaffUser) -> dict:
         .order_by(DuplicateCandidate.score.desc(), Report.id.desc())
     ).all()
     observation_groups = {}
-    description_assessments = {}
     for observation in analysis.observations:
         key = observation["source"], observation.get("photo_position")
         observation_groups.setdefault(key, []).append(observation)
-        if key[0] == "description":
-            category_code = FACT_CATEGORIES.get(observation["fact"])
-            if category_code:
-                description_assessments.setdefault(category_code, set()).add(
-                    observation["assessment"]
-                )
-    description_categories = {
-        code
-        for code, assessments in description_assessments.items()
-        if assessments == {"present"}
-    }
+    provenance = read_suggestion_provenance(job)
+    fields = reviews.get((report.id, analysis.job_id), {})
+    expected_version = reviewed_report_version(analysis, fields)
     current = decision is None and suggestion_is_current(
-        session, report, analysis, policy, lock_mapping=False
+        session, report, analysis, policy, lock_mapping=False, expected_version=expected_version,
     )
     category_advice = None
-    if (
-        report.pilot_workflow
-        and current
-        and report.category in FACT_CATEGORIES.values()
-        and len(description_categories) == 1
-        and report.category not in description_categories
-    ):
-        category = find_category(
-            session, report.municipality_id, description_categories.pop()
-        )
-        if category and category.active:
-            category_advice = category
+    category_hint = provenance.category_hint if provenance else None
+    if report.pilot_workflow and current:
+        if provenance is None:
+            try:
+                category_hint = find_category_hint(
+                    OBSERVATIONS.validate_python(analysis.observations), report.category,
+                )
+            except ValidationError:
+                category_hint = None
+        if category_hint:
+            category = find_category(session, report.municipality_id, category_hint.code)
+            if category and category.active:
+                category_advice = category
     pilot_critical = (
         report.pilot_workflow and policy is not None and policy.priority == "critical"
     )
+    routing_available = report.status in ("submitted", "under_review") and report.assignee_id is None
+    category_reviewable = bool(category_advice and provenance and provenance.category_hint)
+    available_fields = {
+        kind for kind, available in (
+            ("department", analysis.department_id is not None),
+            ("priority", policy is not None),
+            ("category", category_reviewable),
+        ) if available
+    }
+    pending_fields = available_fields.difference(fields) if current else set()
     context.update(
         policy=analysis.policy_snapshot or policy,
         decision=decision,
         candidates=candidates,
         current=current,
+        field_decisions=fields,
+        pending_fields=pending_fields,
+        reviewable_fields={
+            kind for kind in pending_fields
+            if can_review_pilot_field(staff, report, kind, policy.priority if policy else None)
+        },
         observation_groups=observation_groups,
+        provenance=provenance,
+        priority_evidence=referenced_observations(
+            analysis.observations, provenance.priority_observations,
+        ) if provenance else [],
         category_advice=category_advice,
-        can_review=not pilot_critical or staff_can(staff, "confirm_critical"),
+        category_evidence=referenced_observations(
+            analysis.observations, category_hint.observations,
+        ) if provenance and category_advice and category_hint else [],
+        can_review=not report.pilot_workflow or can_decide_pilot_suggestions(staff),
+        can_apply_department=analysis.department_id is not None and (
+            analysis.department_id == report.department_id
+            or (routing_available and (staff.role != "head" or analysis.department_id == staff.department_id))
+        ),
+        can_apply_category=bool(
+            category_advice and routing_available
+            and (staff.role != "head" or category_advice.department_id == staff.department_id)
+        ),
+        can_review_duplicates=not report.pilot_workflow or (
+            can_decide_pilot_suggestions(staff) and expected_version == report.version
+        ),
         critical_escalation=current
         and pilot_critical
+        and "priority" not in fields
         and staff_can(staff, "confirm_critical"),
         can_apply=(
             (analysis.department_id is not None or analysis.policy_rule_id is not None)

@@ -59,6 +59,18 @@ class Municipality(Base):
     name: Mapped[str] = mapped_column(String(100))
 
 
+class MunicipalAISettings(Base):
+    __tablename__ = "municipal_ai_settings"
+
+    municipality_id: Mapped[str] = mapped_column(ForeignKey("municipalities.id"), primary_key=True)
+    transcription: Mapped[bool] = mapped_column(server_default=text("true"))
+    photo_observation: Mapped[bool] = mapped_column(server_default=text("true"))
+    evidence_and_priority: Mapped[bool] = mapped_column(server_default=text("true"))
+    semantic_duplicates: Mapped[bool] = mapped_column(server_default=text("true"))
+    public_policy_answers: Mapped[bool] = mapped_column(server_default=text("true"))
+    staff_policy_search: Mapped[bool] = mapped_column(server_default=text("true"))
+
+
 class Department(Base):
     __tablename__ = "departments"
     __table_args__ = (
@@ -139,7 +151,7 @@ class ProviderRequest(Base):
     __table_args__ = (
         Index("provider_requests_budget", "provider", "requested_at"),
         Index("provider_requests_municipal_review", "municipality_id", "requested_at"),
-        CheckConstraint("operation IN ('transcription', 'vision', 'triage')", name="provider_request_operation"),
+        CheckConstraint("operation IN ('transcription', 'vision', 'triage', 'knowledge')", name="provider_request_operation"),
         CheckConstraint("outcome IN ('reserved', 'responded', 'failed')", name="provider_request_outcome"),
         CheckConstraint(
             "input_tokens >= 0 AND output_tokens >= 0",
@@ -451,7 +463,7 @@ class TelegramJob(Base):
     __table_args__ = (
         CheckConstraint("state IN ('pending', 'sending', 'sent', 'failed')"),
         CheckConstraint(
-            "kind IN ('message', 'transcribe', 'observe_photo', 'triage')",
+            "kind IN ('message', 'transcribe', 'observe_photo', 'triage', 'staff_policy', 'staff_analytics', 'jenin_sync')",
             name="telegram_job_kind",
         ),
         Index("telegram_job_schedule", "state", "run_at"),

@@ -6,5 +6,6 @@
   <h2 dir="auto">{{ source.section }}</h2>
   <p>Version {{ source.version }} · {{ source.scope|capitalize }}</p>
   <p class="description" dir="auto">{{ source.content }}</p>
+  {% if source.source_url %}<p><a href="{{ source.source_url }}">Open official source</a></p>{% endif %}
 </section>
 {% endblock %}

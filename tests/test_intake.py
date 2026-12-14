@@ -56,6 +56,30 @@ def test_requires_summary_confirmation_and_commits_one_report(chat, sessions):
         assert job.state == "pending"
 
 
+def test_resumed_draft_without_input_method_requires_description_before_confirmation(chat, sessions):
+    chat.confirmation()
+    photo = [{"file_id": "historic-photo", "width": 40, "height": 40}]
+    assert chat.post(chat.message(photo=photo)).status_code == 200
+    original = chat.button("confirm")
+    with sessions.begin() as session:
+        draft = session.scalars(select(Draft)).one()
+        draft.input_method = None
+    assert chat.post(chat.callback(original)).status_code == 200
+    with sessions() as session:
+        draft = session.scalars(select(Draft)).one()
+        assert draft.state == "description"
+        assert draft.photo_file_ids == ["historic-photo"] and draft.latitude == 31.5311
+        assert session.scalar(select(Report)) is None
+    assert "قديم" in chat.post(chat.callback(original)).json()["text"]
+    assert chat.post(chat.message(text="تسرب مياه بجانب المدخل")).status_code == 200
+    assert chat.post(chat.callback(chat.button("confirm"))).status_code == 200
+    with sessions() as session:
+        report = session.scalars(select(Report)).one()
+        assert report.input_method == "text"
+        assert report.latitude == 31.5311
+        assert session.scalar(select(TelegramJob).where(TelegramJob.kind == "observe_photo")).report_id == report.id
+
+
 def test_missing_department_keeps_the_report_available_for_manual_routing(
     chat, sessions
 ):

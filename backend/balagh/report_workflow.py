@@ -1,8 +1,9 @@
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from fastapi import HTTPException
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from balagh.jobs import queue_message, queue_triage
@@ -14,9 +15,12 @@ from balagh.location import (
 from balagh.models import (
     DEMO_MUNICIPALITY,
     CitizenAccount,
+    Department,
     Report,
     ReportEvent,
+    ReportRelationship,
     ReportStatus,
+    StaffUser,
 )
 
 PUBLIC_STATUS = {
@@ -39,6 +43,7 @@ ACTIVE_PILOT_STATUSES = (
     "resolved",
 )
 REVIEWERS = ("head", "admin")
+WORK_STATUSES = ("accepted", "in_progress")
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,7 @@ class Transition:
     label: str
     reason_label: str = ""
     department_required: bool = False
+    closure_type: str | None = None
 
 
 STAFF_TRANSITIONS = {
@@ -86,12 +92,13 @@ STAFF_TRANSITIONS = {
     ),
     "verify_resolution": Transition(
         ("resolved",), "closed", REVIEWERS, "Verify and close", "Verification outcome",
+        closure_type="verified",
     ),
     "return_to_work": Transition(
         ("resolved",), "in_progress", REVIEWERS, "Return to work", "Deficiency reason",
     ),
     "reopen_closed": Transition(
-        ("closed",), "in_progress", REVIEWERS, "Reopen verified report", "Correction reason",
+        ("closed",), "in_progress", REVIEWERS, "Correct closure and return to work", "Correction reason",
     ),
     "approve_reopen": Transition(
         ("resolved",), "in_progress", REVIEWERS, "Approve reopening", "Reason",
@@ -100,16 +107,69 @@ STAFF_TRANSITIONS = {
         ("resolved",), "resolved", REVIEWERS, "Decline reopening", "Reason to share with the citizen",
     ),
     "administrative_close": Transition(
-        ACTIVE_PILOT_STATUSES, "closed", ("admin",), "Close administratively", "Reason"
+        ACTIVE_PILOT_STATUSES, "closed", ("admin",), "Close administratively", "Reason",
+        closure_type="administrative",
     ),
 }
 
 
 REOPEN_DECISIONS = ("approve_reopen", "decline_reopen")
+PILOT_STATUS_EDGES = frozenset(
+    (source, rule.target, rule.closure_type)
+    for rule in STAFF_TRANSITIONS.values()
+    for source in rule.sources
+    if source != rule.target
+) | {
+    ("needs_information", "submitted", None),
+    ("needs_information", "closed", "no_response"),
+    ("under_review", "closed", "duplicate_linked"),
+}
+
+
+def pilot_transition_allowed(report: Report, target: ReportStatus, closure_type: str | None) -> bool:
+    edge = (report.status, target, closure_type)
+    if not report.pilot_workflow or edge not in PILOT_STATUS_EDGES:
+        return False
+    if edge == ("submitted", "under_review", None):
+        if report.location_kind == "pin":
+            return report.latitude is not None and report.longitude is not None
+        return report.location_kind == "written" and usable_written_location(report.written_location or "")
+    if target == "in_progress" and report.status in ("accepted", "closed"):
+        if report.department_id is None or report.assignee_id is None:
+            return False
+        if report.status == "closed":
+            return (
+                report.closure_type in ("verified", "administrative", "no_response")
+                and report.resolution_due_at is not None
+            )
+    return True
+
+
+def can_correct_closure(session: Session, report: Report, *, lock: bool = False) -> bool:
+    if report.status != "closed" or not pilot_transition_allowed(report, "in_progress", None):
+        return False
+    assignee = (
+        select(StaffUser.id)
+        .join(Department, Department.id == StaffUser.department_id)
+        .where(
+            StaffUser.id == report.assignee_id,
+            StaffUser.role == "employee",
+            StaffUser.active.is_(True),
+            StaffUser.department_id == report.department_id,
+            StaffUser.municipality_id == report.municipality_id,
+            Department.municipality_id == report.municipality_id,
+            ~select(ReportRelationship.secondary_report_id).where(
+                ReportRelationship.secondary_report_id == report.id,
+            ).exists(),
+        )
+    )
+    if lock:
+        assignee = assignee.with_for_update(read=True, of=StaffUser)
+    return session.scalar(assignee) is not None
 
 
 def transition_options(
-    report: Report, role: str, *, has_reopen_request: bool = False
+    report: Report, role: str, *, has_reopen_request: bool = False, closure_correctable: bool = False,
 ) -> dict[str, Transition]:
     if not report.pilot_workflow:
         return {}
@@ -118,9 +178,9 @@ def transition_options(
         for action, rule in STAFF_TRANSITIONS.items()
         if role in rule.roles
         and report.status in rule.sources
-        and (action != "start_work" or report.assignee_id is not None)
-        and (action != "reopen_closed" or report.closure_type == "verified")
-        and ((action in REOPEN_DECISIONS) == has_reopen_request)
+        and (action != "reopen_closed" or closure_correctable)
+        and (action == "decline_reopen" or pilot_transition_allowed(report, rule.target, rule.closure_type))
+        and (action == "administrative_close" or (action in REOPEN_DECISIONS) == has_reopen_request)
     }
 
 
@@ -129,6 +189,7 @@ def pending_reopen_request(session: Session, report: Report) -> ReportEvent | No
         return None
     latest = session.scalar(select(ReportEvent).where(
         ReportEvent.report_id == report.id,
+        ReportEvent.created_at >= report.status_changed_at,
         ReportEvent.action.in_(("reopen_requested", "reopen_approved", "reopen_declined")),
     ).order_by(ReportEvent.id.desc()).limit(1))
     return latest if latest and latest.action == "reopen_requested" else None
@@ -192,6 +253,49 @@ def reply_instructions(report: Report, request: ReportEvent) -> str:
     return f"المطلوب: {request.reason}\nللرد أرسل:\n/reply {report.reference} {request.id} ثم اكتب ردّك"
 
 
+def pending_work_question(session: Session, report: Report, now: datetime, wait: timedelta) -> ReportEvent | None:
+    if not report.pilot_workflow or report.status not in WORK_STATUSES or report.assignee_id is None:
+        return None
+    event = session.scalar(
+        select(ReportEvent).where(
+            ReportEvent.report_id == report.id,
+            or_(
+                ReportEvent.action.in_(("work_question_asked", "work_question_answered", "assigned")),
+                ReportEvent.new_status.not_in(WORK_STATUSES),
+            ),
+        ).order_by(ReportEvent.id.desc()).limit(1)
+    )
+    if (
+        event is not None and event.action == "work_question_asked"
+        and event.actor_id == report.assignee_id and now < event.created_at + wait
+    ):
+        return event
+    return None
+
+
+def ask_work_question(session: Session, report: Report, employee: StaffUser, reason: str, now: datetime, wait: timedelta) -> None:
+    if (
+        not report.pilot_workflow or report.status not in WORK_STATUSES
+        or report.citizen_id is None or report.assignee_id != employee.id
+    ):
+        raise HTTPException(status_code=409, detail="Work questions require a current assignment.")
+    if pending_work_question(session, report, now, wait) is not None:
+        raise HTTPException(status_code=409, detail="The citizen already has an open work question.")
+    citizen = session.get(CitizenAccount, report.citizen_id)
+    if citizen is None or citizen.blocked:
+        raise HTTPException(status_code=409, detail="Telegram contact is unavailable for this report.")
+    report.version += 1
+    event = ReportEvent(
+        report_id=report.id, actor_id=employee.id, action="work_question_asked", reason=reason, created_at=now,
+    )
+    session.add(event)
+    session.flush()
+    queue_citizen_notice(
+        session, report, f"status:{event.id}",
+        f"سؤال من فريق العمل بشأن البلاغ {report.reference}.\n{reply_instructions(report, event)}",
+    )
+
+
 def record_transition(
     session: Session,
     report: Report,
@@ -204,6 +308,10 @@ def record_transition(
     reason: str | None = None,
     closure_type: str | None = None,
 ) -> ReportEvent:
+    if not pilot_transition_allowed(report, status, closure_type):
+        raise HTTPException(status_code=409, detail="This report status transition is unavailable.")
+    if report.status == "closed" and not can_correct_closure(session, report, lock=True):
+        raise HTTPException(status_code=409, detail="This closure cannot be corrected with the current assignment.")
     event = ReportEvent(
         report_id=report.id,
         actor_id=actor_id,
@@ -250,11 +358,12 @@ def reply_to_information(
     event_key: str,
     message: str,
     now: datetime,
+    wait: timedelta,
 ) -> None:
     parsed = re.fullmatch(
         r"/reply\s+BLG-([0-9]{1,18})\s+([0-9]{1,18})\s+(.+)", message, re.DOTALL
     )
-    if parsed is None or len(parsed[3].strip()) > 1000 or "\x00" in message:
+    if parsed is None or not 0 < len(parsed[3].strip()) <= 1000 or "\x00" in message:
         queue_message(
             session, chat_id, event_key, "استخدم صيغة الرد الواردة في طلب المعلومات."
         )
@@ -265,18 +374,30 @@ def reply_to_information(
             Report.id == int(parsed[1]),
             Report.citizen_id == chat_id,
             Report.municipality_id == DEMO_MUNICIPALITY,
-            Report.status == "needs_information",
-            Report.information_due_at > now,
+            Report.pilot_workflow.is_(True),
         )
         .with_for_update()
     )
-    request = pending_information(session, report.id) if report else None
+    response = parsed[3].strip()
+    work_question = pending_work_question(session, report, now, wait) if report is not None else None
+    if work_question is not None and work_question.id == int(parsed[2]):
+        event = ReportEvent(
+            report_id=report.id, actor_citizen_id=chat_id, action="work_question_answered",
+            reason=response, created_at=now,
+        )
+        session.add(event)
+        session.flush()
+        queue_citizen_notice(session, report, f"status:{event.id}", f"استلم فريق العمل ردك بشأن البلاغ {report.reference}.")
+        return
+    request = pending_information(session, report.id) if (
+        report is not None and report.status == "needs_information"
+        and report.information_due_at is not None and report.information_due_at > now
+    ) else None
     if request is None or request.id != int(parsed[2]):
         queue_message(
             session, chat_id, event_key, "لا يوجد طلب معلومات متاح لهذا البلاغ."
         )
         return
-    response = parsed[3].strip()
     if request.action == "location_requested":
         if len(response) > MAX_WRITTEN_LOCATION_LENGTH or not usable_written_location(
             response

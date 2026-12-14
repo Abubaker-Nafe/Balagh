@@ -4,7 +4,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.orm import Session
 
-from balagh.db import department_for_category
+from balagh.db import department_for_category, find_category
+from balagh.media_progress import media_attempts, photo_observation_job
 from balagh.models import (
     DuplicateCandidate,
     DuplicateDecision,
@@ -16,7 +17,9 @@ from balagh.models import (
     TelegramJob,
     TriageAnalysis,
 )
+from balagh.municipal_ai import municipal_ai_features
 from balagh.triage.duplicates import MATCH_WINDOW, MAX_DISTANCE_METERS
+from balagh.triage.provenance import FACT_CATEGORIES, SUGGESTION_PROVENANCE, ModelSource
 from balagh.triage.workflow import TriageInput, TriageResult, policy_snapshot
 
 
@@ -77,12 +80,14 @@ def prepare_triage(
     *,
     pilot_lookback_days: int = 90,
     pilot_radius_meters: int = MAX_DISTANCE_METERS,
+    municipal_ai_settings_enabled: bool = False,
 ) -> TriageInput:
     report = session.get_one(Report, report_id)
-    department_id = department_for_category(
-        session, report.municipality_id, report.category
-    )
+    features = municipal_ai_features(session, report.municipality_id, municipal_ai_settings_enabled)
+    category = find_category(session, report.municipality_id, report.category)
+    department_id = category.department_id if category else None
     categories = {report.category}
+    active_categories = frozenset()
     window, radius = MATCH_WINDOW, MAX_DISTANCE_METERS
     if report.pilot_workflow:
         window, radius = timedelta(days=pilot_lookback_days), pilot_radius_meters
@@ -95,18 +100,32 @@ def prepare_triage(
                     )
                 )
             )
+        active_categories = frozenset(session.scalars(
+            select(ReportCategory.code).where(
+                ReportCategory.municipality_id == report.municipality_id,
+                ReportCategory.active.is_(True),
+                ReportCategory.code.in_(tuple(FACT_CATEGORIES.values())),
+            )
+        ))
     photo_query = (
-        select(ReportPhoto.position, ReportPhoto.observation)
+        select(ReportPhoto.position, ReportPhoto.observation, TelegramJob.payload)
+        .outerjoin(TelegramJob, and_(photo_observation_job(), TelegramJob.state == "sent"))
         .where(ReportPhoto.report_id == report.id, ReportPhoto.observation.is_not(None))
         .order_by(ReportPhoto.position)
     )
     if not report.pilot_workflow:
         photo_query = photo_query.where(ReportPhoto.position == 1)
-    photo_observations = tuple(
-        (position, observation)
-        for position, observation in session.execute(photo_query)
+    photos = [
+        (position, observation, payload)
+        for position, observation, payload in session.execute(photo_query)
         if observation
-    )
+    ]
+    photo_models = {}
+    for position, _, payload in photos:
+        attempts = media_attempts(payload or {})
+        if attempts and attempts[-1].state == "succeeded" and attempts[-1].provider:
+            source = attempts[-1]
+            photo_models[position] = ModelSource(provider=source.provider, model=source.model)
     rules = session.scalars(
         select(PolicyRule)
         .where(
@@ -146,17 +165,26 @@ def prepare_triage(
     ).all()
     return TriageInput(
         report,
-        photo_observations,
+        tuple((position, observation) for position, observation, _ in photos),
         department_id,
         list(rules),
         list(nearby),
         window,
         radius,
         frozenset(categories),
+        evidence_and_priority=features.evidence_and_priority,
+        semantic_duplicates=features.semantic_duplicates,
+        category_id=category.id if category else None,
+        active_categories=active_categories,
+        photo_models=photo_models,
     )
 
 
 def save_triage(session: Session, job: TelegramJob, result: TriageResult) -> None:
+    if result.provenance is not None:
+        job.payload = {
+            **job.payload, SUGGESTION_PROVENANCE: result.provenance.model_dump(mode="json"),
+        }
     analysis = TriageAnalysis(
         job_id=job.id,
         report_version=result.report_version,
@@ -181,8 +209,10 @@ def suggestion_is_current(
     policy: PolicyRule | None,
     *,
     lock_mapping: bool = True,
+    expected_version: int | None = None,
 ) -> bool:
-    if report.status == "closed" or report.version != analysis.report_version:
+    version = analysis.report_version if expected_version is None else expected_version
+    if report.status in ("closed", "rejected") or report.version != version:
         return False
     if analysis.policy_rule_id is not None and (
         policy is None

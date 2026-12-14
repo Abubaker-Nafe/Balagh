@@ -9,7 +9,8 @@
     <button class="primary-button" type="submit">Search</button>
   </form>
 </section>
-{% if question %}
+{% include "staff_agent_status.html" %}
+{% if question or (job and job.state == "sent") %}
 <section class="panel detail-panel" aria-live="polite">
   {% if answer %}
   <h2>Verified excerpt</h2>

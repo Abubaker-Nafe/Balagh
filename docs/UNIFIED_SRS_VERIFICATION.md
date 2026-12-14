@@ -4,6 +4,10 @@ This matrix records the preview parity recheck. The [later AI recovery and workl
 
 The [provider controls and acceptance batch](PROGRESS.md#2026-12-12-provider-controls-and-acceptance-batch) adds local evidence for NFR-17, N-01–12 and E2E-6, plus P12 durable embeddings. Hosted and real-chat acceptance remain separate.
 
+The [2026-12-14 batch](PROGRESS.md#2026-12-14-report-provenance-and-workflow) adds pilot FR-18 provenance, FR-19 workflow guards, FR-42 scoped suggestion decisions, seeded NFR-4/13 timings and an NFR-18 recovery rehearsal. Use the [current requirement count](#current-srs-v35-requirement-count) for the latest status.
+
+The [approved `0028` pilot rollout](PROGRESS.md#2026-12-14-workflow-decisions-and-approved-pilot-rollout) resolves the FR-19 and FR-42 implementation choices, activates scoped Analytics and staff jobs, and verifies the live backup in isolation.
+
 Reviewed 2026-12-10 in Asia/Hebron. The source is the working tree on `main` at base commit `6b1fc69`. The [original audit](../BALAGH_REQUIREMENTS_AUDIT.md) remains the baseline snapshot. The requirements below follow SRS v3.5 Chapter 4, Tables 3.1 and 5.2, Chapter 13, and the scenario text in §§15.2–15.3. The original traceability table has stale scenario cross-references, so the scenario text governs. See the [roadmap](ROADMAP.md#municipal-pilot) and [progress log](PROGRESS.md#unified-preview-parity) for phase evidence.
 
 The retired `28009` preview used separate disposable PostgreSQL at `0018`, role-selected and seeded accounts, fixture providers, synthetic reports and a seeded failed notification. The snapshot already inspected on 2026-12-09 contained a separate set of ten references. This review uses the snapshot inventory and the Batch 1–4 walkthroughs. Historical rows distinguish real observations, fixtures, and parts with no recorded browser evidence. The preview remained stopped.
@@ -147,3 +151,47 @@ The retired `28009` preview used separate disposable PostgreSQL at `0018`, role-
 | N-04/05/07/12 | Foreign reads and reopen requests return 404. Reused grants return 409. Citizen pages omit internal notes and AI review. Direct protected staff paths return 403 for a valid citizen session. [Citizen tests](../tests/test_citizen_website.py) | Repeat with two approved real citizen accounts on the approved release. |
 | N-06, E2E-6, NFR-7/8 | Invalid Telegram contexts were refused before writes with a security warning. A new test API resumed the same pilot draft from PostgreSQL, and a replayed confirmation produced one report and one receipt. [Intake tests](../tests/test_intake.py) | Rehearse the restart and provider outage on the approved demo host. |
 | N-09/10/11 | Employee KB upload was denied. Head analytics enforced department scope. An unsupported analytics write request was refused and audited. [Knowledge tests](../tests/test_knowledge.py) [Analytics tests](../tests/test_analytics.py) | Repeat after the scoped KB and read-only Analytics rollouts. |
+
+## 2026-12-14 local evidence
+
+| Requirements | Disposable verification | Remaining acceptance |
+| --- | --- | --- |
+| FR-18 | New reports recorded a confirmed input method. A legacy draft needed explicit confirmation, and a mismatched draft could not supply provenance. The staff and citizen pages distinguish Text, Voice and Unrecorded. [Intake checks](../tests/test_intake.py) [Pilot workflow checks](../tests/test_pilot_workflow.py) | Verify fresh real-chat text and voice. Record the as-built exception for historical rows with no surviving method. |
+| FR-19 | The pilot guard rejected an invalid status jump and review without usable location. A Head corrected a previously assigned administrative closure with the retained target and an attributed audit event. A later resolution ignored an earlier reopen request. [Pilot workflow checks](../tests/test_pilot_workflow.py) | Decide the Table 3.1 and Table 5.2 conflict, automatic Head queue entry and the remaining correction and municipality eligibility rules. |
+| FR-42, FR-63, FR-64 | A scoped Head applied department and separately dismissed priority, with report audit and CSV attribution. Replays and stale forms were rejected. An Admin category correction preserved the citizen's category. Assigned Employee re-analysis passed, while an official decision or foreign department action was denied. F03 and F17 remained in the targeted suite. [Pilot workflow checks](../tests/test_pilot_workflow.py) [Evaluation checks](../tests/test_eval.py) | Verify real Apply and Dismiss, multi-photo evidence and the role matrix. Decide which suggestion types Employees may formally review. |
+| NFR-4, NFR-13 | Sixty pilot reports reached persisted triage results on a 10,000-report synthetic baseline using fixture providers. [Capacity checks](../tests/test_pilot_capacity.py) | Repeat with approved providers and the full attachment and staff envelope. |
+| NFR-18 | Restored and upgraded a synthetic private schema from `0027` to `0028`. Matching 36 application tables, sequences, and append-only audit checks passed. [Recovery procedure](DATABASE_RECOVERY.md) | Configure daily backups and verify operational RPO/RTO. Keep the live backup and migration at the approval gate. |
+
+## 2026-12-14 approved pilot rollout evidence
+
+| Requirements | Current verification | Remaining acceptance |
+| --- | --- | --- |
+| FR-19 | Scoped Head queue entry is idempotent and versioned. The system audits the start and queues one notice. Formal information waits follow Table 5.2. Table 3.1's assigned Employee work questions and owner replies use Telegram while the work status and clocks continue. Reasoned closure correction requires an active work assignment and the existing deadline. The workflow and permission selection passed on disposable PostgreSQL. | Check the Head and Employee browser and Telegram walkthrough with synthetic cases. |
+| FR-42 | Assigned Employees can apply or dismiss Low or Medium suggestions on their own active work when the official priority is unset or already equal. The fixtures verified actor attribution and denial of routing, higher priority, and overriding an existing choice. | Verify with the appropriate configured pilot roles and a fresh, provider-backed suggestion. |
+| FR-52–54 | Admin Analytics run 245 answered with PostgreSQL report statistics, dates, filters, definition and limitations. Run 246 refused the write request. Both have attributed audit rows. The JSON API returned 202 and then a date- and category-scoped result. Demo Reviewer and cross-municipality result access were denied on 8000. | Head department scope and Employee denial have automated evidence. Repeat with actual pilot Head and Employee accounts for FR-52 and E2E-19. |
+| FR-59–61 | `0028` is live. Staff policy run 247 completed with a cited, scoped staff result and local E5 ranking. Corpus sync run 244 completed. The supported and refused Analytics runs retained typed outcomes and removed their raw job input. | Repeat eligible restart and provider outage scenarios on the accepted release. P14's corrected public citation delivery remains pending. |
+| NFR-6 | Eight live date- and category-scoped API answers completed on their first worker attempt. Monotonic response p90 was 22.516 s, above the 15 s target. API request logs show variation on both submit and result polling. | Measure a representative live workload, profile where the elapsed time goes, and repeat acceptance. Use a single clock for each timing interval. |
+| NFR-18 | The approved live archive restored with matching data and 11 sequences in disposable PostgreSQL. The cutover preserved the same fingerprints through `0028`. [Recovery procedure](DATABASE_RECOVERY.md) | Approve and configure the recurring backup schedule and verify operational RPO and RTO. |
+
+## Current SRS v3.5 requirement count
+
+The formal baseline is 64 FR IDs and 18 NFR IDs. This count supersedes the earlier status snapshot above. It counts each formal ID once. The Proposal requirements overlap these IDs where applicable and also retain their own [audit rows](../BALAGH_REQUIREMENTS_AUDIT.md). E2E and negative authorization identifiers are acceptance scenarios. The five demo phases and the pilot rows P1 through P18, with P8 split into P8A and P8B, are tracked separately.
+
+| Current status | Count | Requirement IDs |
+| --- | ---: | --- |
+| Evidence meets the requirement | 17 | FR-1, FR-2, FR-5, FR-6, FR-11, FR-12, FR-15, FR-16, FR-24, FR-36, FR-45, FR-46, FR-47, FR-51, FR-53, FR-54, FR-62 |
+| Observed performance or operational gap | 2 | NFR-6, NFR-18 |
+| Implemented with verification, rollout, or as-built approval pending | 63 | FR-3, FR-4, FR-7, FR-8, FR-9, FR-10, FR-13, FR-14, FR-17, FR-18, FR-19, FR-20, FR-21, FR-22, FR-23, FR-25, FR-26, FR-27, FR-28, FR-29, FR-30, FR-31, FR-32, FR-33, FR-34, FR-35, FR-37, FR-38, FR-39, FR-40, FR-41, FR-42, FR-43, FR-44, FR-48, FR-49, FR-50, FR-52, FR-55, FR-56, FR-57, FR-58, FR-59, FR-60, FR-61, FR-63, FR-64, NFR-1 through NFR-5, NFR-7 through NFR-17 |
+
+**65 of 82 formal requirements and 20 of 24 roadmap phases remain open.** The four verified phases are the first four demo phases. Keep the affected pilot rows open until their required manual and hosted checks pass.
+
+FR-53 and FR-54 met their acceptance evidence through the scoped Analytics answer, refusal and corresponding audit rows. FR-19 and FR-42 moved to live verification after the policy decisions and tests. FR-59 and FR-60 are active at `0028` and retain the remaining live media and failure drills. FR-63 retains the provider-backed suggestion checks.
+
+FR-18 moved to verification and as-built approval. The application records every new method and only recovers an older method when supporting draft evidence exists. The historical exception remains open.
+
+| Performance or operational gap | Phase and next check |
+| --- | --- |
+| NFR-6 Analytics timing | P16/P17. Profile the slow submit, worker and result intervals independently. Retest the target across a representative pilot sample. |
+| NFR-18 backups and restore operation | P17/P18. Confirm the backup operator, schedule, retention, alerts and approved storage. Run a measured operational recovery drill after the backup plan is approved. |
+
+Read the current [progress log](PROGRESS.md) for fixture, local runtime and manual evidence. The SRS also specifies a React/Vite frontend and separate named tables for notifications and agent runs. The unified app serves Jinja and uses the existing `telegram_jobs` table for the outbox and report AI jobs. The as-built contract and physical schema mapping await approval in P18.

@@ -58,9 +58,16 @@
   <div class="report-main">
     <section id="report-details" class="panel detail-panel report-details" aria-labelledby="report-details-title">
       <h2 id="report-details-title">Submitted report</h2>
-      <p class="field-caption">Confirmed description</p>
+      <p class="field-caption">{{ "Confirmed voice transcript" if input_provenance.method == "voice" else "Confirmed description" }}</p>
       <p class="description" dir="auto">{{ report.description }}</p>
       <dl class="report-meta">
+        {% if submitted_category %}<div><dt>Citizen-selected category</dt><dd>{{ submitted_category }}</dd></div>{% endif %}
+        <div>
+          <dt>Input method</dt>
+          <dd>{{ {"text": "Text", "voice": "Voice"}.get(input_provenance.method, "Unrecorded") }}
+            {% if input_provenance.from_submitted_draft %}<span class="field-caption">From the submitted draft</span>{% endif %}
+          </dd>
+        </div>
         {% if report.latitude is not none %}
         <div>
           <dt>Issue pin</dt>
@@ -84,8 +91,11 @@
         <div class="section-heading">
           <h3 id="photo-title-{{ photo.position }}">Attached photo{% if photos|length > 1 %} {{ photo.position }}{% endif %}</h3>
           {% if photo.status %}
+          {% set attempts = photo_attempts[photo.position] %}
           <span class="status-chip status-{{ photo.status }}">
+            {% if attempts and attempts[-1].state == "disabled" %}Analysis paused{% else %}
             {{ {"pending": "Analysis queued", "sending": "Processing", "sent": "Analyzed", "failed": "Analysis unavailable"}[photo.status] }}
+            {% endif %}
           </span>
           {% endif %}
         </div>
@@ -107,6 +117,34 @@
         </div>
       </section>
       {% endfor %}
+      {% if media_jobs %}
+      <section class="photo-evidence" aria-labelledby="media-jobs-title">
+        <h3 id="media-jobs-title">Media processing</h3>
+        <div class="workload-table">
+          <table aria-labelledby="media-jobs-title">
+            <thead><tr><th scope="col">Source</th><th scope="col">Attempt</th><th scope="col">Outcome</th><th scope="col">Configured model</th><th scope="col">Started (UTC)</th><th scope="col">Ended (UTC)</th></tr></thead>
+            <tbody>
+              {% set outcomes = {"running": "Processing", "succeeded": "Succeeded", "retrying": "Retry scheduled", "failed": "Failed", "lease_expired": "Lease expired", "superseded": "Superseded", "disabled": "Paused by municipality"} %}
+              {% set job_states = {"pending": "Queued", "sending": "Processing", "sent": "Completed", "failed": "Failed"} %}
+              {% for source, state, count, attempts in media_jobs %}
+                {% for attempt in attempts %}
+                <tr>
+                  <th scope="row">{{ source }}</th>
+                  <td>{{ attempt.attempt }}</td>
+                  <td>{{ outcomes[attempt.state] }}</td>
+                  <td>{% if attempt.provider and attempt.model %}{{ attempt.provider }} · {{ attempt.model }}{% else %}Unavailable{% endif %}</td>
+                  <td><time datetime="{{ attempt.started_at.isoformat() }}">{{ attempt.started_at.strftime("%d %b %H:%M:%S") }}</time></td>
+                  <td>{% if attempt.finished_at %}<time datetime="{{ attempt.finished_at.isoformat() }}">{{ attempt.finished_at.strftime("%d %b %H:%M:%S") }}</time>{% else %}—{% endif %}</td>
+                </tr>
+                {% else %}
+                <tr><th scope="row">{{ source }}</th><td>{{ count }} recorded</td><td>{{ job_states[state] }}</td><td>Unavailable</td><td>—</td><td>—</td></tr>
+                {% endfor %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+      {% endif %}
     </section>
 
     {% include "triage.html" %}
@@ -236,6 +274,30 @@
       </div>
       {% if actions|length > 1 %}<script type="module" src="/static/report-workflow.js"></script>{% endif %}
       {% endif %}
+      {% if work_messages or can_ask_work_question %}
+      <div class="review-controls">
+        <h3>Work questions</h3>
+        {% if work_question %}<p>Waiting for a Telegram reply.</p>{% endif %}
+        {% if work_messages %}
+        <ul class="history">
+          {% for event, actor in work_messages %}
+          <li><strong>{{ "Citizen reply" if event.action == "work_question_answered" else "Question for the citizen" }}</strong>
+            <p dir="auto">{{ event.reason }}</p>
+            <time datetime="{{ event.created_at.isoformat() }}">{{ event.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if can_ask_work_question and not work_question %}
+        <form action="/staff/reports/{{ report.id }}/work-question" method="post" class="form-field">
+          {{ review_fields(report.version, request.session.csrf_token) }}
+          <label for="work-question">Question for the citizen</label>
+          <textarea id="work-question" name="question" rows="3" maxlength="250" dir="auto" required></textarea>
+          <button class="secondary-button" type="submit">Ask citizen for work details</button>
+        </form>
+        {% endif %}
+      </div>
+      {% endif %}
       {% elif report.status != "closed" or staff_can(reviewer, "close") %}
       {% if reviewer.role in ('head', 'admin') %}<p class="field-caption">This report uses the legacy status workflow. Open a new Telegram report for review and information requests.</p>{% endif %}
       <form action="/staff/reports/{{ report.id }}/status" method="post">
@@ -308,6 +370,20 @@
     {% if staff_can(reviewer, "audit") %}
     <section id="audit" class="panel detail-panel audit-panel" aria-labelledby="audit-title">
       <h2 id="audit-title">Audit history</h2>
+      {% if triage.suggestion_history %}
+      <h3>Suggestion decisions</h3>
+      <ul class="history">
+        {% for analysis_id, fields in triage.suggestion_history.items()|reverse %}
+        {% for kind, decision in fields.items()|reverse %}
+        <li>
+          <strong>{{ kind|capitalize }} suggestion {{ "applied" if decision.action == "suggestion_applied" else "dismissed" }}</strong>
+          <p>by {{ decision.actor }} · Analysis {{ analysis_id }}</p>
+          <time datetime="{{ decision.created_at.isoformat() }}">{{ decision.created_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
+        </li>
+        {% endfor %}
+        {% endfor %}
+      </ul>
+      {% endif %}
       <ol class="history">
         {% for event, actor in history|reverse %}
         <li>
@@ -325,6 +401,9 @@
           <p>by {{ actor }} · {{ event.reason }}</p>
           {% elif event.action in ("reopen_requested", "reopen_declined", "internal_note") %}
           <strong>{{ {"reopen_requested": "Reopening requested", "reopen_declined": "Reopening declined", "internal_note": "Internal note"}[event.action] }}</strong>
+          <p>by {{ actor or "Citizen" }} · {{ event.reason }}</p>
+          {% elif event.action in ("work_question_asked", "work_question_answered") %}
+          <strong>{{ "Work question queued" if event.action == "work_question_asked" else "Work question answered" }}</strong>
           <p>by {{ actor or "Citizen" }} · {{ event.reason }}</p>
           {% elif event.previous_status and event.new_status %}
           <strong>{{ report_status_labels[event.previous_status] }} → {{ report_status_labels[event.new_status] }}</strong>

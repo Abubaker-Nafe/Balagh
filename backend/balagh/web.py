@@ -27,6 +27,7 @@ from balagh.report_map import MapTiles
 from balagh.staff import STAFF_SESSION_LIFETIME, DatabaseSession
 from balagh.staff import router as staff_router
 from balagh.staff_accounts import router as staff_accounts_router
+from balagh.staff_ai_settings import router as staff_ai_settings_router
 from balagh.staff_analytics import api_router as staff_analytics_api
 from balagh.staff_analytics import router as staff_analytics_router
 from balagh.staff_audit import api_router as staff_audit_api
@@ -40,7 +41,6 @@ from balagh.staff_triage import router as staff_triage_router
 from balagh.staff_workflow import router as staff_workflow_router
 from balagh.staff_workload import api_router as staff_exports_api
 from balagh.staff_workload import router as staff_workload_router
-from balagh.triage.embeddings import FastEmbedProvider
 from balagh.website_links import WebsiteLinks
 from balagh_ui import STATIC_DIR
 
@@ -89,7 +89,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.media_signer = URLSafeTimedSerializer(session_secret, salt="balagh-staff-media")
     app.state.pilot_image_max_bytes = settings.pilot_image_max_bytes
     app.state.information_wait = timedelta(hours=settings.information_wait_hours)
-    app.state.knowledge_base_enabled = settings.knowledge_base_enabled
+    app.state.knowledge_base_enabled = settings.knowledge_base_enabled or settings.jenin_rag_enabled
+    app.state.staff_agent_jobs_enabled = settings.staff_agent_jobs_enabled
+    app.state.jenin_rag_enabled = settings.jenin_rag_enabled
+    app.state.jenin_policy_municipality = settings.jenin_municipality_id if settings.jenin_rag_enabled else None
+    app.state.municipal_ai_settings_enabled = settings.municipal_ai_settings_enabled
     app.state.groq_usage_enabled = settings.groq_usage_enabled
     app.state.map_tiles = MapTiles.from_config(settings.map_tile_url, settings.map_tile_attribution)
     app.state.analytics_reader = analytics
@@ -108,8 +112,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.include_router(staff_router)
     app.include_router(staff_accounts_router)
-    if settings.knowledge_base_enabled:
-        app.state.knowledge_embeddings = FastEmbedProvider()
+    if settings.municipal_ai_settings_enabled:
+        app.state.provider_models = {
+            "Voice transcription": settings.groq_asr_model,
+            "Photo descriptions": settings.groq_vision_model,
+            "Triage": settings.groq_triage_model,
+        }
+        app.include_router(staff_ai_settings_router)
+    if app.state.knowledge_base_enabled:
         app.include_router(staff_knowledge_router)
         app.include_router(public_knowledge_router)
     app.include_router(staff_notifications_router)
@@ -134,7 +144,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request_id = uuid4().hex
         path = request.url.path
         response = None
-        if settings.knowledge_base_enabled and request.method == "POST" and (
+        if app.state.knowledge_base_enabled and request.method == "POST" and (
             path.rstrip("/") == "/staff/knowledge"
             or (path.startswith("/staff/knowledge/") and path.rstrip("/").endswith("/versions"))
         ):
@@ -218,7 +228,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 information_wait=app.state.information_wait,
                 pilot_image_max_bytes=settings.pilot_image_max_bytes,
                 website_links=app.state.website_links,
-                knowledge_enabled=settings.knowledge_base_enabled,
+                knowledge_enabled=app.state.knowledge_base_enabled,
+                knowledge_municipality=settings.jenin_municipality_id if settings.jenin_rag_enabled else DEMO_MUNICIPALITY,
+                knowledge_corpus="jenin" if settings.jenin_rag_enabled else None,
+                municipal_ai_settings_enabled=settings.municipal_ai_settings_enabled,
             )
 
     return app

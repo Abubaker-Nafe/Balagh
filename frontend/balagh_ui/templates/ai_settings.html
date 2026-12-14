@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}AI settings · Balagh{% endblock %}
+{% block content %}
+<header class="page-heading"><h1>AI settings</h1></header>
+<section class="panel detail-panel" aria-labelledby="municipal-ai-title">
+  <h2 id="municipal-ai-title">Municipal features</h2>
+  <p class="field-caption">Changes apply to new processing attempts. A feature also needs its server integration enabled.</p>
+  <form method="post" action="/staff/ai-settings">
+    <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+    {% for name, label in feature_labels %}
+    <div class="form-field">
+      <label for="ai-{{ name }}">{{ label }}</label>
+      <select id="ai-{{ name }}" name="{{ name }}">
+        <option value="true"{% if features[name] %} selected{% endif %}>Enabled</option>
+        <option value="false"{% if not features[name] %} selected{% endif %}>Paused</option>
+      </select>
+    </div>
+    {% endfor %}
+    <button class="primary-button" type="submit">Save AI settings</button>
+  </form>
+</section>
+<section class="panel detail-panel" aria-labelledby="provider-models-title">
+  <h2 id="provider-models-title">Groq models</h2>
+  <dl class="report-meta">
+    {% for label, model in provider_models.items() %}
+    <div><dt>{{ label }}</dt><dd>{{ model }}</dd></div>
+    {% endfor %}
+  </dl>
+  <p class="field-caption">Provider configuration is managed on the server.</p>
+</section>
+{% endblock %}

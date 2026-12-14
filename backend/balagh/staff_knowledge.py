@@ -7,8 +7,11 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Upload
 from fastapi.responses import RedirectResponse
 from sqlalchemy import delete, func, select, update
 
+from balagh.jenin_embeddings import E5_VERSION
+from balagh.jenin_sync_jobs import JENIN_SYNC
 from balagh.knowledge_ingestion import MODEL_VERSION
 from balagh.knowledge_models import (
+    CorpusChunk,
     KnowledgeChunk,
     KnowledgeDocument,
     KnowledgeIngestionJob,
@@ -19,9 +22,9 @@ from balagh.knowledge_retrieval import (
     MAX_QUESTION_LENGTH,
     cited_excerpt,
     get_source,
-    retrieve,
 )
-from balagh.models import Department, MunicipalAudit, StaffUser
+from balagh.models import Department, MunicipalAudit, StaffUser, TelegramJob
+from balagh.municipal_ai import municipal_ai_features
 from balagh.staff import (
     DatabaseSession,
     PageReviewer,
@@ -32,6 +35,12 @@ from balagh.staff import (
     verify_csrf,
 )
 from balagh.staff_accounts import admin_change
+from balagh.staff_agent_jobs import (
+    PolicySearchResult,
+    queue_staff_agent,
+    staff_agent_run,
+)
+from balagh.staff_policy import get_staff_sources, search_staff_sources
 
 router = APIRouter(prefix="/staff/knowledge")
 public_router = APIRouter(prefix="/knowledge")
@@ -45,6 +54,16 @@ DOCUMENT_TYPES = {
 def require_knowledge(request: Request) -> None:
     if not request.app.state.knowledge_base_enabled:
         raise HTTPException(status_code=404, detail="Knowledge Base is unavailable.")
+
+
+def require_policy_search(request: Request, session: DatabaseSession, reviewer: StaffUser):
+    require_knowledge(request)
+    require_action(reviewer, "search_knowledge")
+    features = municipal_ai_features(
+        session, reviewer.municipality_id, request.app.state.municipal_ai_settings_enabled,
+    )
+    if not features.staff_policy_search:
+        raise HTTPException(status_code=403, detail="Policy search is paused by your municipality.")
 
 
 def admin_document(session: DatabaseSession, reviewer: StaffUser, document_id: int, *, lock=False):
@@ -107,9 +126,8 @@ def enqueue_version(
 
 
 @router.get("/search")
-def knowledge_search(request: Request, reviewer: PageReviewer):
-    require_knowledge(request)
-    require_action(reviewer, "search_knowledge")
+def knowledge_search(request: Request, session: DatabaseSession, reviewer: PageReviewer):
+    require_policy_search(request, session, reviewer)
     return templates.TemplateResponse(request, "knowledge_search.html", {"reviewer": reviewer})
 
 
@@ -119,23 +137,43 @@ def search_sources(
     csrf_token: Annotated[str, Form()],
     question: Annotated[str, Form(min_length=1, max_length=MAX_QUESTION_LENGTH)],
 ):
-    require_knowledge(request)
-    require_action(reviewer, "search_knowledge")
+    require_policy_search(request, session, reviewer)
     verify_csrf(request, csrf_token)
-    sources = retrieve(session, question, request.app.state.knowledge_embeddings, reviewer)
+    if request.app.state.staff_agent_jobs_enabled:
+        job_id = queue_staff_agent(session, reviewer, "staff_policy", question).id
+        session.commit()
+        return RedirectResponse(f"/staff/knowledge/search/runs/{job_id}", status_code=303)
+    sources = search_staff_sources(session, question, reviewer, request.app.state.jenin_policy_municipality)
     return templates.TemplateResponse(request, "knowledge_search.html", {
         "reviewer": reviewer, "question": question, "sources": sources, "answer": cited_excerpt(question, sources),
     })
 
 
+@router.get("/search/runs/{job_id:int}")
+def policy_search_run(request: Request, session: DatabaseSession, reviewer: PageReviewer, job_id: int):
+    require_policy_search(request, session, reviewer)
+    job = staff_agent_run(session, reviewer, "staff_policy", job_id)
+    sources = []
+    answer = None
+    if job.state == "sent":
+        result = PolicySearchResult.model_validate(job.payload["result"])
+        sources = get_staff_sources(session, result.sources, reviewer, request.app.state.jenin_policy_municipality)
+        for source in sources:
+            if source.chunk_id == result.cited_source and result.excerpt and result.excerpt in source.content:
+                answer = (result.excerpt, source)
+                break
+    return templates.TemplateResponse(request, "knowledge_search.html", {
+        "reviewer": reviewer, "job": job, "sources": sources, "answer": answer,
+    })
+
+
 @router.get("/sources/{chunk_id:int}")
 def staff_source(request: Request, session: DatabaseSession, reviewer: PageReviewer, chunk_id: int):
-    require_knowledge(request)
-    require_action(reviewer, "search_knowledge")
-    source = get_source(session, chunk_id, reviewer)
-    if source is None:
+    require_policy_search(request, session, reviewer)
+    sources = get_staff_sources(session, [chunk_id], reviewer, request.app.state.jenin_policy_municipality)
+    if not sources:
         raise HTTPException(status_code=404, detail="Source not found.")
-    return templates.TemplateResponse(request, "knowledge_source.html", {"reviewer": reviewer, "source": source})
+    return templates.TemplateResponse(request, "knowledge_source.html", {"reviewer": reviewer, "source": sources[0]})
 
 
 @public_router.get("/sources/{chunk_id:int}")
@@ -162,8 +200,17 @@ def document_list(request: Request, session: DatabaseSession, reviewer: PageRevi
     departments = session.scalars(
         select(Department).where(Department.municipality_id == reviewer.municipality_id).order_by(Department.name)
     ).all()
+    job = None
+    if (request.app.state.staff_agent_jobs_enabled
+            and request.app.state.jenin_policy_municipality == reviewer.municipality_id):
+        job = session.scalar(select(TelegramJob).where(
+            TelegramJob.kind == JENIN_SYNC,
+            TelegramJob.payload["scope"]["municipality_id"].astext == reviewer.municipality_id,
+        ).order_by(TelegramJob.id.desc()).limit(1))
     return templates.TemplateResponse(
-        request, "knowledge_documents.html", {"reviewer": reviewer, "documents": documents, "departments": departments},
+        request, "knowledge_documents.html", {
+            "reviewer": reviewer, "documents": documents, "departments": departments, "job": job,
+        },
     )
 
 
@@ -214,6 +261,7 @@ def document_detail(request: Request, session: DatabaseSession, reviewer: PageRe
         request, "knowledge_document.html", {
             "reviewer": reviewer, "document": document, "versions": versions,
             "active_number": active_number, "departments": departments, "latest": versions[0][0],
+        "corpus_version": versions[0][0].embedding_model == E5_VERSION,
         },
     )
 
@@ -233,9 +281,17 @@ def preview_version(
     ).all()
     if not chunks:
         raise HTTPException(status_code=404, detail="No indexed text was found for this version.")
+    provenance = {}
+    if chunks[0].embedding_model == E5_VERSION and request.app.state.jenin_rag_enabled:
+        provenance = {
+            record.chunk_id: record for record in session.scalars(select(CorpusChunk).where(
+                CorpusChunk.municipality_id == reviewer.municipality_id,
+                CorpusChunk.chunk_id.in_([chunk.id for chunk in chunks[:20]]),
+            ))
+        }
     return templates.TemplateResponse(request, "knowledge_preview.html", {
         "reviewer": reviewer, "document": document, "version_number": version_number,
-        "chunks": chunks[:20], "offset": offset, "more": len(chunks) > 20,
+        "chunks": chunks[:20], "offset": offset, "more": len(chunks) > 20, "provenance": provenance,
     })
 
 
@@ -253,6 +309,8 @@ def replace_document(
         select(KnowledgeVersion).where(KnowledgeVersion.document_id == document_id)
         .order_by(KnowledgeVersion.number.desc()).limit(1)
     )
+    if latest is not None and latest.embedding_model == E5_VERSION:
+        raise HTTPException(status_code=409, detail="Synchronize Jenin corpus edits from the local worker.")
     if department_id:
         scoped_department(session, reviewer, department_id)
     enqueue_version(
@@ -299,6 +357,8 @@ def change_document(
     if version is None:
         raise HTTPException(status_code=404, detail="Document version not found.")
     if action == "reindex":
+        if version.embedding_model == E5_VERSION:
+            raise HTTPException(status_code=409, detail="Re-index Jenin corpus versions from the local worker.")
         if version.status not in ("ready", "active", "retired", "failed"):
             raise HTTPException(status_code=409, detail="Re-index a processed version or upload a replacement.")
         enqueue_version(
@@ -306,7 +366,12 @@ def change_document(
             access_scope=version.access_scope, department_id=version.department_id, reindex_of=version.number,
         )
     elif action == "activate":
-        if version.status not in ("ready", "retired") or version.embedding_model != MODEL_VERSION:
+        allowed = (
+            version.status == "ready" and request.app.state.jenin_rag_enabled
+            if version.embedding_model == E5_VERSION
+            else version.status in ("ready", "retired") and version.embedding_model == MODEL_VERSION
+        )
+        if not allowed:
             raise HTTPException(status_code=409, detail="Only a ready version with the current model can be activated.")
         if version.access_scope == "public" and not confirmed:
             raise HTTPException(status_code=422, detail="Confirm that this version is approved for public release.")

@@ -7,11 +7,13 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from balagh.db import find_category
 from balagh.jobs import queue_triage
 from balagh.models import (
     PRIORITIES,
     DuplicateCandidate,
     DuplicateDecision,
+    MunicipalAudit,
     PolicyRule,
     Report,
     ReportEvent,
@@ -20,7 +22,7 @@ from balagh.models import (
     TelegramJob,
     TriageAnalysis,
 )
-from balagh.permissions import staff_can
+from balagh.permissions import can_decide_pilot_suggestions, can_review_pilot_field
 from balagh.report_workflow import REVIEWERS, record_transition
 from balagh.staff import (
     DatabaseSession,
@@ -31,6 +33,14 @@ from balagh.staff import (
     verify_csrf,
 )
 from balagh.triage.duplicates import separate_after_resolution
+from balagh.triage.provenance import read_suggestion_provenance
+from balagh.triage.review import (
+    APPLIED,
+    DISMISSED,
+    SuggestionKind,
+    reviewed_report_version,
+    suggestion_decisions,
+)
 from balagh.triage.store import latest_triage_job, suggestion_is_current
 
 router = APIRouter(prefix="/staff/reports")
@@ -71,6 +81,12 @@ def back_to_report(request: Request, report_id: int) -> RedirectResponse:
     return RedirectResponse(
         request.url_for("report_detail", report_id=report_id).path, status_code=303
     )
+
+
+def analysis_policy(session: Session, analysis: TriageAnalysis) -> PolicyRule | None:
+    if analysis.policy_rule_id is None:
+        return None
+    return session.get(PolicyRule, analysis.policy_rule_id, with_for_update={"read": True})
 
 
 @router.post("/{report_id}/triage/run")
@@ -157,34 +173,18 @@ def decide_suggestion(
     priority: Annotated[str | None, Form(max_length=16)] = None,
 ):
     report = review_report(request, session, reviewer, report_id, version, csrf_token)
+    if report.pilot_workflow and not can_decide_pilot_suggestions(reviewer):
+        raise HTTPException(status_code=403, detail="A Head or Administrator must review these suggestions.")
     analysis = current_analysis(session, report, analysis_id)
     already_reviewed = session.scalar(
         select(ReportEvent.id).where(ReportEvent.analysis_id == analysis_id)
     )
-    policy = (
-        session.get(PolicyRule, analysis.policy_rule_id, with_for_update={"read": True})
-        if analysis.policy_rule_id
-        else None
-    )
-    if already_reviewed is not None or not suggestion_is_current(
-        session, report, analysis, policy
-    ):
+    decisions = suggestion_decisions(session, [report.id]).get((report.id, analysis_id), {}) if report.pilot_workflow else {}
+    policy = analysis_policy(session, analysis)
+    if already_reviewed is not None or decisions or not suggestion_is_current(session, report, analysis, policy):
         raise HTTPException(
             status_code=409,
             detail="This suggestion was reviewed or has expired. Refresh the report.",
-        )
-
-    if (
-        report.pilot_workflow
-        and not staff_can(reviewer, "confirm_critical")
-        and (
-            (policy is not None and policy.priority == "critical")
-            or (decision == "edit" and priority == "critical")
-        )
-    ):
-        raise HTTPException(
-            status_code=403,
-            detail="A Head or Administrator must review Critical priority.",
         )
 
     new_department = report.department_id
@@ -249,6 +249,90 @@ def decide_suggestion(
     return back_to_report(request, report_id)
 
 
+@router.post("/{report_id}/triage/{analysis_id}/suggestions/{kind}")
+def decide_pilot_suggestion(
+    request: Request,
+    session: DatabaseSession,
+    reviewer: Reviewer,
+    report_id: int,
+    analysis_id: int,
+    kind: SuggestionKind,
+    version: VersionForm,
+    csrf_token: CsrfForm,
+    decision: Annotated[Literal["apply", "dismiss"], Form()],
+):
+    report = review_report(request, session, reviewer, report_id, version, csrf_token)
+    if not report.pilot_workflow or reviewer.role not in ("employee", *REVIEWERS):
+        raise HTTPException(status_code=403, detail="This account cannot review pilot suggestions.")
+    analysis = current_analysis(session, report, analysis_id)
+    policy = analysis_policy(session, analysis)
+    if not can_review_pilot_field(reviewer, report, kind, policy.priority if policy else None):
+        raise HTTPException(status_code=403, detail="This suggestion requires a Head or Administrator.")
+    decisions = suggestion_decisions(session, [report.id]).get((report.id, analysis_id), {})
+    bundle_reviewed = session.scalar(select(ReportEvent.id).where(ReportEvent.analysis_id == analysis_id))
+    if (bundle_reviewed is not None or kind in decisions or not suggestion_is_current(
+        session, report, analysis, policy, expected_version=reviewed_report_version(analysis, decisions),
+    )):
+        raise HTTPException(status_code=409, detail="This suggestion was reviewed or has expired. Refresh the report.")
+
+    category = None
+    if kind == "department":
+        previous, suggested = report.department_id, analysis.department_id
+    elif kind == "priority":
+        previous, suggested = report.priority, policy.priority if policy else None
+    else:
+        job = session.get_one(TelegramJob, analysis_id)
+        provenance = read_suggestion_provenance(job)
+        hint = provenance.category_hint if provenance is not None else None
+        if hint and provenance.submitted_category == report.category:
+            category = find_category(session, report.municipality_id, hint.code, lock=True)
+        previous = report.category
+        suggested = category.code if category and category.active and category.code != previous else None
+    if suggested is None:
+        raise HTTPException(status_code=409, detail="This recommendation is no longer available.")
+
+    before = {"value": previous, "report_version": report.version}
+    applied = decision == "apply"
+    if applied and suggested != previous:
+        if kind == "priority":
+            report.priority = suggested
+        else:
+            if report.status not in ("submitted", "under_review") or report.assignee_id is not None:
+                raise HTTPException(status_code=409, detail="Review an unassigned report before changing its routing.")
+            if kind == "department":
+                department = scoped_department(session, reviewer, suggested)
+                if reviewer.role == "head" and department.id != reviewer.department_id:
+                    raise HTTPException(status_code=403, detail="Choose your own department.")
+                session.add(ReportEvent(
+                    report_id=report.id, actor_id=reviewer.id, action="routed",
+                    previous_department_id=report.department_id, new_department_id=department.id,
+                    reason="Department suggestion applied.",
+                ))
+                report.department_id = department.id
+            else:
+                if reviewer.role == "head" and category.department_id != reviewer.department_id:
+                    raise HTTPException(status_code=403, detail="Choose a category routed to your department.")
+                before["provisional_department_id"] = report.provisional_department_id
+                before["resolution_target_hours"] = report.resolution_target_hours
+                report.category = category.code
+                report.provisional_department_id = category.department_id
+                report.resolution_target_hours = category.resolution_hours
+        report.version += 1
+    after = {
+        "analysis_id": analysis_id, "suggestion": kind, "recommended_value": suggested,
+        "value": suggested if applied else previous, "report_version": report.version,
+    }
+    if "provisional_department_id" in before:
+        after["provisional_department_id"] = report.provisional_department_id
+        after["resolution_target_hours"] = report.resolution_target_hours
+    session.add(MunicipalAudit(
+        municipality_id=report.municipality_id, actor_id=reviewer.id, subject_id=report.id,
+        action=APPLIED if applied else DISMISSED, before=before, after=after,
+    ))
+    session.commit()
+    return back_to_report(request, report.id)
+
+
 @router.post("/{report_id}/triage/{analysis_id}/duplicates/{matched_id}")
 def decide_duplicate(
     request: Request,
@@ -273,10 +357,10 @@ def decide_duplicate(
         raise HTTPException(status_code=404, detail="Duplicate candidate not found.")
     match = scoped_report(session, reviewer, matched_id)
     closes_duplicate = report.pilot_workflow and outcome == "linked"
-    if report.pilot_workflow and analysis.report_version != report.version:
-        raise HTTPException(
-            status_code=409, detail="This duplicate analysis is out of date."
-        )
+    if report.pilot_workflow:
+        decisions = suggestion_decisions(session, [report.id]).get((report.id, analysis_id), {})
+        if reviewed_report_version(analysis, decisions) != report.version:
+            raise HTTPException(status_code=409, detail="This duplicate analysis is out of date.")
     if closes_duplicate:
         if report.status != "under_review":
             raise HTTPException(

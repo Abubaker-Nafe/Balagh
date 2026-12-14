@@ -17,6 +17,7 @@ from balagh.models import (
     WebsiteLoginToken,
 )
 from balagh.report_map import map_payload, map_pins
+from balagh.report_provenance import report_input_provenance
 from balagh.report_workflow import (
     PUBLIC_STATUS,
     pending_information,
@@ -167,6 +168,7 @@ def citizen_report(request: Request, session: DatabaseSession, report_id: int):
     question = pending_information(session, report.id) if report.status == "needs_information" else None
     return templates.TemplateResponse(request, "citizen_report.html", {
         "viewer": viewer, "report": report, "status_labels": PUBLIC_STATUS,
+        "input_provenance": report_input_provenance(session, report),
         "timeline": timeline, "question": question.reason if question else None,
         "feedback": session.get(CitizenFeedback, report.id), "can_feedback": can_give_feedback(report),
         "can_reopen": report.pilot_workflow and report.status == "resolved" and reopened is None,

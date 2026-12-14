@@ -40,6 +40,7 @@
 {% else %}
 <p class="panel detail-panel">The read-only analytics connection is awaiting setup. <a href="/staff/workload">Open Workload</a> for operational metrics.</p>
 {% endif %}
+{% include "staff_agent_status.html" %}
 {% if outcome %}
 <section class="panel detail-panel" aria-live="polite">
   {% if outcome.answer %}

@@ -10,6 +10,17 @@
   {% for chunk in chunks %}
   <article>
     <h2 dir="auto">{{ chunk.section }}</h2>
+    {% if provenance.get(chunk.id) %}
+      {% set section = provenance[chunk.id] %}
+      <dl class="report-meta">
+        <div><dt>Section review</dt><dd>{{ section.verification|capitalize }}</dd></div>
+        <div><dt>Audience</dt><dd>{{ section.audience|capitalize }}</dd></div>
+        <div><dt>Source</dt><dd>{{ section.source_id or "Unmapped" }}</dd></div>
+        {% if section.checked_on %}<div><dt>Checked</dt><dd>{{ section.checked_on }}</dd></div>{% endif %}
+        {% if section.valid_from %}<div><dt>Valid from</dt><dd>{{ section.valid_from }}</dd></div>{% endif %}
+        {% if section.valid_until %}<div><dt>Valid through</dt><dd>{{ section.valid_until }}</dd></div>{% endif %}
+      </dl>
+    {% endif %}
     <p class="report-description" dir="auto">{{ chunk.content }}</p>
   </article>
   {% endfor %}

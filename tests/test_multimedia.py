@@ -9,10 +9,12 @@ from sqlalchemy import select
 
 from balagh.config import Settings
 from balagh.jobs import JobError
-from balagh.media import GroqMediaProvider, MediaProcessor, validated_photo
+from balagh.media import GroqMediaProvider, MediaModels, MediaProcessor, validated_photo
+from balagh.media_progress import media_attempts, transcription_jobs
 from balagh.models import (
     Department,
     Draft,
+    MunicipalAISettings,
     Municipality,
     Report,
     ReportPhoto,
@@ -20,7 +22,13 @@ from balagh.models import (
     TelegramJob,
 )
 from balagh.telegram import TelegramClient, TelegramError
-from balagh.worker import MAX_ATTEMPTS, deliver_next
+from balagh.worker import (
+    LEASE_DURATION,
+    MAX_ATTEMPTS,
+    claim_next,
+    deliver_next,
+    finish_claim,
+)
 from test_staff import csrf, seed_staff, sign_in
 from test_worker import FakeTelegram
 
@@ -34,6 +42,7 @@ TRANSCRIPT = "في مي بتتسرّب عند مدخل الشارع"
 CORRECTED = "في مي بتتسرّب من الأنبوب عند مدخل الشارع"
 OBSERVATION = "تظهر بقعة مياه على سطح الطريق."
 OGG = b"OggS fixture audio"
+MEDIA_MODELS = MediaModels("Fixture", "voice-model-v1", "vision-model-v1")
 
 
 @pytest.mark.parametrize("image_format", ["PNG", "WEBP"])
@@ -53,7 +62,7 @@ class FixtureMedia(FakeTelegram):
         super().__init__()
         self.files = {"voice": OGG, "photo": jpeg}
         self.downloads = []
-        self.provider = MediaProcessor(self, self)
+        self.provider = MediaProcessor(self, self, models=MEDIA_MODELS)
 
     def download_file(self, file_id, limit):
         self.downloads.append(file_id)
@@ -97,8 +106,10 @@ def submit_photo(chat):
 
 
 def test_voice_is_durable_and_corrected_text_requires_final_confirmation(
-    chat, sessions, media
+    chat, client, sessions, media
 ):
+    seed_staff(sessions)
+    sign_in(client)
     update = send_voice(chat)
     assert chat.post(update).status_code == 200
     with sessions() as session:
@@ -132,6 +143,20 @@ def test_voice_is_durable_and_corrected_text_requires_final_confirmation(
         assert session.get(ReportPhoto, (report.id, 1)).observation == OBSERVATION
         draft = session.get(Draft, report.draft_id)
         assert draft.voice_file_id is None and draft.transcript is None
+        [voice_job] = transcription_jobs(session, report)
+        [voice_attempt] = media_attempts(voice_job.payload)
+        assert voice_attempt.model == MEDIA_MODELS.transcription
+        assert voice_attempt.state == "succeeded"
+        assert voice_attempt.finished_at >= voice_attempt.started_at
+        assert TRANSCRIPT not in str(voice_job.payload)
+        report_id = report.id
+    detail = client.get(f"/staff/reports/{report_id}")
+    assert detail.status_code == 200
+    assert "Confirmed voice transcript" in detail.text and "<dt>Input method</dt>" in detail.text
+    assert "Media processing" in detail.text
+    assert "Voice transcription" in detail.text and "Photo 1" in detail.text
+    assert MEDIA_MODELS.transcription in detail.text and MEDIA_MODELS.vision in detail.text
+    assert TRANSCRIPT not in detail.text
 
 
 @pytest.mark.parametrize("retry", [False, True])
@@ -167,6 +192,9 @@ def test_asr_failure_allows_text_or_a_retry(chat, sessions, media, monkeypatch, 
         report = session.scalars(select(Report)).one()
         assert report.description == (TRANSCRIPT if retry else CORRECTED)
         assert report.reference in media.deliveries[-1]["text"]
+        assert [media_attempts(job.payload)[0].state for job in transcription_jobs(session, report)] == (
+            ["failed", "succeeded"] if retry else ["failed"]
+        )
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -192,6 +220,8 @@ def test_late_transcript_cannot_mutate_the_changed_draft(
         assert draft.state == ("description" if cancel else "location")
         assert draft.description == (None if cancel else CORRECTED)
         assert session.scalar(select(Report)) is None
+        job = session.scalar(select(TelegramJob).where(TelegramJob.kind == "transcribe"))
+        assert media_attempts(job.payload)[0].state == "superseded"
     assert all(TRANSCRIPT not in item["text"] for item in media.deliveries)
 
 
@@ -356,6 +386,44 @@ def test_vision_retry_uses_the_stored_original(chat, sessions, media, monkeypatc
     assert media.downloads == ["photo"]
     with sessions() as session:
         assert session.scalars(select(ReportPhoto)).one().observation == OBSERVATION
+        job = session.scalar(select(TelegramJob).where(TelegramJob.kind == "observe_photo"))
+        assert [attempt.state for attempt in media_attempts(job.payload)] == ["retrying", "succeeded"]
+
+
+@pytest.mark.parametrize("kind", ["transcribe", "observe_photo"])
+def test_invalid_groq_media_output_retries_a_bounded_number_of_times(chat, sessions, media, kind):
+    if kind == "transcribe":
+        send_voice(chat)
+        reply = {"text": "  "}
+    else:
+        submit_photo(chat)
+        reply = {"choices": [{"finish_reason": "stop", "message": {"content": "invalid\x00output"}}]}
+    settings = Settings(_env_file=None, database_url="unused", groq_api_key="fixture-key")
+    calls = []
+
+    def invalid_response(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json=reply)
+
+    with httpx.Client(transport=httpx.MockTransport(invalid_response)) as client:
+        provider = GroqMediaProvider(settings, client)
+        media.provider = MediaProcessor(media, provider, models=provider.models)
+        for _ in range(MAX_ATTEMPTS):
+            drain(sessions, media)
+            with sessions.begin() as session:
+                job = session.scalar(select(TelegramJob).where(TelegramJob.kind == kind))
+                if job.state == "pending":
+                    job.run_at = datetime.now(UTC) - timedelta(seconds=1)
+        assert len(calls) == MAX_ATTEMPTS
+    with sessions() as session:
+        job = session.scalar(select(TelegramJob).where(TelegramJob.kind == kind))
+        assert job.state == "failed"
+        assert [attempt.state for attempt in media_attempts(job.payload)] == ["retrying", "retrying", "failed"]
+        assert "invalid" not in str(job.payload)
+        if kind == "transcribe":
+            assert session.scalars(select(Draft)).one().state == "voice_failed"
+        else:
+            assert session.scalars(select(ReportPhoto)).one().observation is None
 
 
 def test_groq_adapters_submit_ogg_and_private_jpeg_directly(media):
@@ -394,6 +462,43 @@ def test_groq_adapters_submit_ogg_and_private_jpeg_directly(media):
         assert provider.observe(media.files["photo"]) == OBSERVATION
 
 
+def test_paused_media_uses_text_fallback_and_stores_photo_for_staff(chat, client, sessions, media, monkeypatch):
+    seed_staff(sessions)
+    sign_in(client)
+    send_voice(chat)
+    with sessions.begin() as session:
+        session.add(MunicipalAISettings(
+            municipality_id="demo", transcription=False, photo_observation=False,
+        ))
+
+    def unexpected_provider(*args):
+        pytest.fail("Paused AI must not call the provider")
+
+    monkeypatch.setattr(media, "transcribe", unexpected_provider)
+    monkeypatch.setattr(media, "observe", unexpected_provider)
+    while deliver_next(sessions, media, media.provider, municipal_ai_settings_enabled=True):
+        pass
+    assert media.downloads == []
+    assert "تعذّر تحويل التسجيل" in media.deliveries[-1]["text"]
+    assert chat.post(chat.message(text=CORRECTED)).status_code == 200
+    assert chat.post(chat.message(location=PIN)).status_code == 200
+    assert chat.post(chat.message(photo=PHOTO)).status_code == 200
+    assert chat.post(chat.callback(chat.button("confirm"))).status_code == 200
+    while deliver_next(sessions, media, media.provider, municipal_ai_settings_enabled=True):
+        pass
+    with sessions() as session:
+        report = session.scalars(select(Report)).one()
+        photo = session.get_one(ReportPhoto, (report.id, 1))
+        assert report.description == CORRECTED and photo.observation is None
+        assert photo.jpeg_bytes == media.files["photo"]
+        [voice] = transcription_jobs(session, report)
+        assert media_attempts(voice.payload)[0].state == "disabled"
+        path = f"/staff/reports/{report.id}"
+    assert media.downloads == ["photo"]
+    assert "Analysis paused" in client.get(path).text
+    assert client.get(f"{path}/photo").content == media.files["photo"]
+
+
 def test_telegram_download_enforces_byte_limit_without_relying_on_metadata():
     def telegram(request):
         assert request.url.host == "api.telegram.org"
@@ -409,3 +514,26 @@ def test_telegram_download_enforces_byte_limit_without_relying_on_metadata():
         assert telegram_client.download_file("photo", 4) == b"fake"
         with pytest.raises(TelegramError, match="too large"):
             telegram_client.download_file("photo", 3)
+
+
+def test_reclaimed_media_records_expired_attempt_and_rejects_late_result(chat, sessions):
+    send_voice(chat)
+    claimed_at = datetime.now(UTC)
+    new_models = MediaModels("Fixture", "voice-model-v2", "vision-model-v2")
+    with sessions.begin() as session:
+        first = claim_next(session, claimed_at, ("transcribe",), media_models=MEDIA_MODELS)
+        assert first is not None
+    recovered_at = claimed_at + LEASE_DURATION
+    with sessions.begin() as session:
+        second = claim_next(session, recovered_at, ("transcribe",), media_models=new_models)
+        assert second is not None and second.token != first.token
+        assert finish_claim(session, first, recovered_at, None, "Superseded worker output") is None
+    with sessions.begin() as session:
+        assert finish_claim(session, second, recovered_at + timedelta(seconds=1), None, TRANSCRIPT) == "sent"
+        draft = session.scalars(select(Draft)).one()
+        assert draft.transcript == TRANSCRIPT
+        first_attempt, second_attempt = media_attempts(session.get_one(TelegramJob, first.job_id).payload)
+        assert (first_attempt.state, first_attempt.model, first_attempt.finished_at) == (
+            "lease_expired", MEDIA_MODELS.transcription, recovered_at,
+        )
+        assert (second_attempt.state, second_attempt.model) == ("succeeded", new_models.transcription)

@@ -1,3 +1,35 @@
+{% macro evidence_details(label, evidence, provenance) %}
+<details class="edit-suggestion">
+  <summary>{{ label }}</summary>
+  {% if provenance.extraction %}
+  <p class="field-caption">Evidence extraction · {{ provenance.extraction.provider }}{% if provenance.extraction.model %} · {{ provenance.extraction.model }}{% endif %}</p>
+  {% endif %}
+  <ul class="evidence-quotes">
+    {% for finding in evidence %}
+    <li>
+      <strong>{{ "Confirmed description" if finding.source == "description" else "AI photo observation · Photo " ~ finding.photo_position }} · {{ finding.fact|replace('_', ' ')|capitalize }}</strong>
+      <blockquote dir="auto">{{ finding.quote }}</blockquote>
+      {% set vision = provenance.photo_models.get(finding.photo_position) %}
+      {% if vision %}<p class="field-caption">Photo observation · {{ vision.provider }}{% if vision.model %} · {{ vision.model }}{% endif %}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{% endmacro %}
+
+{% macro pilot_suggestion_controls(kind, may_apply=true) %}
+{% set result = triage.field_decisions.get(kind) %}
+{% if result %}
+<p class="field-caption">{{ "Applied" if result.action == "suggestion_applied" else "Dismissed" }}{% if staff_can(reviewer, "audit") %} by {{ result.actor }}{% endif %}</p>
+{% elif kind in triage.reviewable_fields %}
+<form class="triage-actions" action="/staff/reports/{{ report.id }}/triage/{{ triage.analysis.job_id }}/suggestions/{{ kind }}" method="post">
+  {{ review_fields(report.version, request.session.csrf_token) }}
+  {% if may_apply %}<button class="secondary-button" name="decision" value="apply" type="submit">Apply {{ kind }}</button>{% endif %}
+  <button class="quiet-button" name="decision" value="dismiss" type="submit">Dismiss {{ kind }}</button>
+</form>
+{% endif %}
+{% endmacro %}
+
 <section id="triage" class="panel detail-panel triage-panel" aria-labelledby="triage-title">
   <div class="section-heading">
     <h2 id="triage-title">Triage suggestions</h2>
@@ -8,6 +40,7 @@
         {% elif triage.decision and triage.decision.action == "triage_dismissed" %}Dismissed
         {% elif triage.decision %}Applied by staff
         {% elif triage.analysis and not triage.current %}Outdated
+        {% elif triage.field_decisions and not triage.pending_fields %}Reviewed
         {% elif triage.analysis and triage.analysis.review_reason %}Manual review
         {% else %}{{ {"pending": "Queued", "sending": "Analyzing", "sent": "Pending review", "failed": "Analysis unavailable"}[triage.job.state] }}
         {% endif %}
@@ -66,21 +99,43 @@
     <div>
       <dt>Suggested department</dt>
       <dd>{{ department_names.get(triage.analysis.department_id, "Unassigned") }}</dd>
+      {% if triage.provenance and triage.analysis.department_id is not none %}
+      <dd class="field-caption">Municipal category mapping · {{ triage.provenance.submitted_category|replace('_', ' ')|capitalize }} · Report version {{ triage.analysis.report_version }}</dd>
+      {% endif %}
+      {% if report.pilot_workflow and ("department" in triage.reviewable_fields or "department" in triage.field_decisions) %}
+      <dd>{{ pilot_suggestion_controls("department", triage.can_apply_department) }}</dd>
+      {% endif %}
     </div>
     <div>
       <dt>Suggested priority</dt>
       <dd>{{ priority_tag(triage.policy.priority if triage.policy else none, "Manual review") }}</dd>
+      {% if triage.provenance and triage.policy %}<dd class="field-caption">Policy rules · Evaluator v{{ triage.provenance.priority_evaluator_version }}</dd>{% endif %}
+      {% if report.pilot_workflow and ("priority" in triage.reviewable_fields or "priority" in triage.field_decisions) %}
+      <dd>{{ pilot_suggestion_controls("priority") }}</dd>
+      {% endif %}
     </div>
   </dl>
   {% if triage.critical_escalation %}<p class="review-note">Critical escalation · Review supporting evidence before confirming priority.</p>{% endif %}
   {% if triage.category_advice %}
   <p class="review-note">The confirmed description points to <strong>{{ triage.category_advice.name }}</strong>{% if triage.category_advice.department_id %} (mapped to {{ department_names[triage.category_advice.department_id] }}){% endif %}. Review the submitted category and routing before applying a suggestion.</p>
+  {% if triage.category_evidence %}
+  {{ evidence_details("Category evidence", triage.category_evidence, triage.provenance) }}
+  {% endif %}
+  {% endif %}
+  {% if "category" in triage.reviewable_fields or "category" in triage.field_decisions %}
+  <div class="review-controls">
+    {% if not triage.category_advice %}<p class="field-caption">Category suggestion</p>{% endif %}
+    {{ pilot_suggestion_controls("category", triage.can_apply_category) }}
+  </div>
   {% endif %}
   {% if triage.policy %}
   <div class="policy-note">
     <p><strong>{{ triage.policy.title }}</strong></p>
     <p class="policy-citation">{{ triage.policy.document }} · v{{ triage.policy.version }} · §{{ triage.policy.section }}</p>
   </div>
+  {% if triage.priority_evidence %}
+  {{ evidence_details("Priority evidence", triage.priority_evidence, triage.provenance) }}
+  {% endif %}
   {% endif %}
   {% if triage.analysis.review_reason %}
   <p class="review-note">{{ triage.analysis.review_reason }}</p>
@@ -110,11 +165,16 @@
   {% endif %}
 
   {% if triage.current and not triage.can_review %}
+  {% if triage.policy and triage.policy.priority == "critical" %}
   <p class="review-note">A Head or Administrator must review Critical priority.</p>
+  {% elif triage.pending_fields and not triage.reviewable_fields %}
+  <p class="review-note">A Head or Administrator can review these suggestions.</p>
   {% endif %}
-  {% if triage.current and triage.can_review %}
+  {% endif %}
+  {% if triage.current and triage.can_review and (not report.pilot_workflow or not triage.field_decisions) %}
   {% set decision_url = "/staff/reports/" ~ report.id ~ "/triage/" ~ triage.analysis.job_id ~ "/decision" %}
   <div class="review-controls">
+    {% if not report.pilot_workflow %}
     <form class="triage-actions" action="{{ decision_url }}" method="post">
       {{ review_fields(report.version, request.session.csrf_token) }}
       {% if triage.can_apply %}
@@ -122,6 +182,7 @@
       {% endif %}
       <button name="decision" value="dismiss" class="quiet-button" type="submit">Dismiss suggestion</button>
     </form>
+    {% endif %}
     {% if staff_can(reviewer, "route") %}
     <details class="edit-suggestion">
       <summary>Set values manually</summary>
@@ -172,8 +233,17 @@
         · {{ candidate.minutes_apart }} min apart · {{ "%.0f"|format(candidate.text_similarity * 100) }}% shared terms
         {% if candidate.semantic_similarity is not none %} · Semantic similarity {{ "%.2f"|format(candidate.semantic_similarity) }}{% endif %}
       </p>
+      {% set provenance = triage.provenance.duplicates.get(match.id) if triage.provenance else none %}
+      {% if provenance %}
+      <p class="field-caption">Duplicate ranking v{{ triage.provenance.duplicate_ranker_version }} ·
+        {{ report.reference }} v{{ triage.analysis.report_version }} and {{ match.reference }} v{{ provenance.report_version }} ·
+        {% if provenance.embedding %}{{ provenance.embedding.provider }}{% if provenance.embedding.model %} · {{ provenance.embedding.model }}{% endif %}
+        {% else %}Location and text matching{% endif %}
+      </p>
+      <p class="field-caption">{% if match.version != provenance.report_version %}The matched report has changed since ranking. {% endif %}Confirm whether both reports describe the same incident.</p>
+      {% endif %}
       <p class="duplicate-description" dir="auto">{{ match.description|truncate(180) }}</p>
-      {% if staff_can(reviewer, "decide_duplicate") and (not report.pilot_workflow or reviewer.role in ("head", "admin")) %}
+      {% if staff_can(reviewer, "decide_duplicate") and triage.can_review_duplicates %}
       <form class="triage-actions" action="/staff/reports/{{ report.id }}/triage/{{ triage.analysis.job_id }}/duplicates/{{ match.id }}" method="post">
         {{ review_fields(report.version, request.session.csrf_token) }}
         {% if not report.pilot_workflow or report.status == "under_review" %}

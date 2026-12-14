@@ -3,6 +3,7 @@ from datetime import UTC, datetime, timedelta
 from io import BytesIO
 
 import pytest
+from fastapi import HTTPException
 from PIL import Image
 from sqlalchemy import select
 
@@ -11,6 +12,7 @@ from balagh.models import (
     Department,
     Draft,
     DuplicateCandidate,
+    MunicipalAudit,
     PolicyRule,
     Report,
     ReportCategory,
@@ -21,10 +23,16 @@ from balagh.models import (
     StaffUser,
     TelegramJob,
 )
-from balagh.report_workflow import expire_next_information_request, pending_information
+from balagh.report_workflow import (
+    expire_next_information_request,
+    pending_information,
+    pending_reopen_request,
+    record_transition,
+)
 from balagh.staff import password_hasher
 from balagh.triage.checkpoints import read_progress
 from balagh.triage.embeddings import EmbeddingUnavailable
+from balagh.triage.provenance import read_suggestion_provenance
 from balagh.triage.store import latest_triage_job, prepare_triage
 from balagh.worker import MAX_ATTEMPTS, deliver_next
 from conftest import CHAT_ID
@@ -53,6 +61,30 @@ def settings(settings):
 def current_report(sessions):
     with sessions() as session:
         return session.scalars(select(Report)).one()
+
+
+def test_historic_input_method_is_displayed_only_when_supported_by_the_submitted_draft(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    report_id = submit_report(chat, sessions, pilot=True)
+    path = f"/staff/reports/{report_id}"
+    with sessions.begin() as session:
+        report = session.get_one(Report, report_id)
+        draft = session.get_one(Draft, report.draft_id)
+        report.input_method = draft.input_method = None
+    page = client.get(path)
+    assert "Unrecorded" in page.text and "Confirmed voice transcript" not in page.text
+    with sessions.begin() as session:
+        report = session.get_one(Report, report_id)
+        session.get_one(Draft, report.draft_id).input_method = "voice"
+    page = client.get(path)
+    assert "Confirmed voice transcript" in page.text and "From the submitted draft" in page.text
+    with sessions.begin() as session:
+        report = session.get_one(Report, report_id)
+        assert report.input_method is None
+        session.get_one(Draft, report.draft_id).description = "Synthetic mismatch"
+    page = client.get(path)
+    assert "Unrecorded" in page.text and "From the submitted draft" not in page.text
 
 
 def test_workload_counts_are_date_filtered_and_department_scoped(
@@ -155,7 +187,7 @@ def test_priority_considers_second_photo_only_when_it_grounds_the_same_incident(
     assert chat.post(chat.callback(chat.button("confirm"))).status_code == 200
     report = current_report(sessions)
     finish_photo(
-        sessions, report.id, "The Olive School gate is blocked by construction fencing."
+        sessions, report.id, "The Olive School gate is blocked by construction fencing.", model="vision-first",
     )
     finish_photo(
         sessions,
@@ -166,6 +198,7 @@ def test_priority_considers_second_photo_only_when_it_grounds_the_same_incident(
             else "The River School gate is blocked by a pothole in the road."
         ),
         position=2,
+        model="vision-second",
     )
     run_worker(
         sessions,
@@ -174,6 +207,7 @@ def test_priority_considers_second_photo_only_when_it_grounds_the_same_incident(
             ("school_access_blocked", 2, "present"),
             ("school_access_blocked", 3, "present"),
         ),
+        evidence_model="triage-fixture",
     )
     with sessions() as session:
         analysis = latest_result(session, report.id)
@@ -189,18 +223,47 @@ def test_priority_considers_second_photo_only_when_it_grounds_the_same_incident(
             "high" if matching_second_photo else None
         )
         assert session.get_one(Report, report.id).priority is None
-    assert "Photo 2" in client.get(f"/staff/reports/{report.id}").text
+        provenance = read_suggestion_provenance(session.get_one(TelegramJob, analysis.job_id))
+        assert provenance.extraction.model == "triage-fixture"
+        assert [
+            analysis.observations[index]["photo_position"] for index in provenance.priority_observations
+        ] == ([None, 2] if matching_second_photo else [])
+    page = client.get(f"/staff/reports/{report.id}").text
+    assert "Photo 2" in page
+    assert ("Priority evidence" in page) == matching_second_photo
+    if matching_second_photo:
+        priority = page.split("<summary>Priority evidence</summary>", 1)[1].split("</details>", 1)[0]
+        assert "Photo 2" in priority and "vision-second" in priority and "triage-fixture" in priority
+        assert "vision-first" not in priority and "Olive School" not in priority
 
 
+@pytest.mark.parametrize(("description", "findings"), [
+    (
+        "The only route for emergency vehicles is blocked.",
+        [("emergency_route_blocked", 1, "present")],
+    ),
+    (
+        "TEST ONLY: The only route for emergency vehicles is blocked by a pothole in the road at Cedar School.",
+        [("emergency_route_blocked", 1, "present"), ("road_damage", 1, "present")],
+    ),
+    (
+        "TEST ONLY: The only route for emergency vehicles is blocked by a pothole in the road at Cedar School.",
+        [
+            ("emergency_route_blocked", 1, "present"),
+            ("road_damage", 1, "present"),
+            ("school_access_blocked", 1, "uncertain"),
+        ],
+    ),
+])
 def test_critical_suggestion_escalates_and_only_head_or_admin_can_review(
-    client, chat, sessions
+    client, chat, sessions, description, findings,
 ):
     seed_staff(sessions, role="admin")
     sign_in(client)
     report_id = submit_report(
         chat,
         sessions,
-        "The only route for emergency vehicles is blocked.",
+        description,
         category="roads",
         pilot=True,
     )
@@ -218,18 +281,21 @@ def test_critical_suggestion_escalates_and_only_head_or_admin_can_review(
         report.status = "accepted"
         report.department_id = employee.department_id
         report.assignee_id = employee.id
-    run_worker(sessions, FixtureEvidence(("emergency_route_blocked", 1, "present")))
+    run_worker(sessions, FixtureEvidence(*findings))
     assert "Critical review needed" in client.get("/staff").text
     with sessions() as session:
         analysis_id = latest_result(session, report_id).job_id
     path = f"/staff/reports/{report_id}"
-    decision_url = f"{path}/triage/{analysis_id}/decision"
-    assert "Critical escalation" in client.get(path).text
+    decision_url = f"{path}/triage/{analysis_id}/suggestions/priority"
+    detail = client.get(path)
+    assert "Critical escalation" in detail.text and "Awaiting review" in detail.text
+    assert "Apply priority" in detail.text and "Dismiss priority" in detail.text
+    assert current_report(sessions).priority is None
     sign_in_as(client, "critical-employee")
     page = client.get(path)
     assert "A Head or Administrator must review Critical priority" in page.text
-    assert "Apply suggestion" not in page.text and "Dismiss suggestion" not in page.text
-    for decision in ("accept", "dismiss"):
+    assert "Apply priority" not in page.text and "Dismiss priority" not in page.text
+    for decision in ("apply", "dismiss"):
         response = client.post(
             decision_url,
             data={"csrf_token": csrf(page), "version": 1, "decision": decision},
@@ -242,7 +308,7 @@ def test_critical_suggestion_escalates_and_only_head_or_admin_can_review(
         data={
             "csrf_token": csrf(client.get(path)),
             "version": 1,
-            "decision": "accept",
+            "decision": "apply",
         },
         follow_redirects=False,
     )
@@ -251,28 +317,188 @@ def test_critical_suggestion_escalates_and_only_head_or_admin_can_review(
     assert "Critical escalation" in client.get("/staff").text
 
 
-def test_category_cross_check_is_advisory_for_a_grounded_mismatch(
-    client, chat, sessions
+def test_scoped_head_applies_department_and_dismisses_priority_independently(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    report_id = submit_report(chat, sessions, "The only route for emergency vehicles is blocked.", category="roads", pilot=True)
+    with sessions.begin() as session:
+        report = session.get_one(Report, report_id)
+        session.add(StaffUser(
+            username="roads-review-head", password_hash=password_hasher.hash(PASSWORD), role="head",
+            municipality_id=report.municipality_id, department_id=report.provisional_department_id,
+        ))
+    run_worker(sessions, FixtureEvidence(("emergency_route_blocked", 1, "present")))
+    with sessions() as session:
+        analysis_id = latest_result(session, report_id).job_id
+    sign_in_as(client, "roads-review-head")
+    path = f"/staff/reports/{report_id}"
+    choices = f"{path}/triage/{analysis_id}/suggestions"
+    detail = client.get(path)
+    data = {"csrf_token": csrf(detail), "version": 1, "decision": "apply"}
+    assert "Apply department" in detail.text and "Apply priority" in detail.text
+    assert client.post(f"{choices}/department", data=data, follow_redirects=False).status_code == 303
+    report = current_report(sessions)
+    assert report.department_id == report.provisional_department_id and report.priority is None
+    assert "Critical review needed" in client.get("/staff").text
+    assert client.post(f"{choices}/priority", data=data).status_code == 409
+    data = {**data, "version": report.version, "decision": "dismiss"}
+    assert client.post(f"{choices}/priority", data=data, follow_redirects=False).status_code == 303
+    assert client.post(f"{choices}/priority", data=data).status_code == 409
+    assert "Critical review needed" not in client.get("/staff").text
+    detail = client.get(path)
+    assert "Department suggestion applied" in detail.text and "Priority suggestion dismissed" in detail.text
+    assert "by roads-review-head" in detail.text and "Apply priority" not in detail.text
+    with sessions() as session:
+        events = session.scalars(select(MunicipalAudit).order_by(MunicipalAudit.id)).all()
+        assert [(event.after["suggestion"], event.action) for event in events] == [
+            ("department", "suggestion_applied"), ("priority", "suggestion_dismissed"),
+        ]
+        assert all(event.subject_id == report_id and event.after["analysis_id"] == analysis_id for event in events)
+        actor = session.get_one(StaffUser, events[0].actor_id)
+        assert actor.username == "roads-review-head" and events[1].actor_id == actor.id
+        assert session.get_one(Report, report_id).priority is None
+    audit = client.get(f"/api/v1/staff/audit?report_id={report_id}")
+    assert audit.status_code == 200
+    assert {event["action"] for event in audit.json()["events"]} >= {
+        "department_suggestion_applied", "priority_suggestion_dismissed",
+    }
+    csv = client.get(f"/staff/audit.csv?source=reports&report_id={report_id}")
+    assert csv.status_code == 200 and "priority_suggestion_dismissed" in csv.text
+
+
+def test_assigned_employee_can_request_reanalysis_and_cannot_decide_suggestions(client, chat, sessions):
+    report = start_roads_work(client, chat, sessions)
+    water_id = submit_report(chat, sessions, pilot=True)
+    run_worker(sessions, FixtureEvidence())
+    with sessions() as session:
+        job = latest_triage_job(session, report.id)
+        water_job = latest_triage_job(session, water_id)
+    sign_in_as(client, "roads-worker")
+    path = f"/staff/reports/{report.id}"
+    page = client.get(path)
+    assert "Request re-analysis" in page.text
+    assert "Apply department" not in page.text and "Dismiss department" not in page.text
+    data = {"csrf_token": csrf(page), "version": report.version}
+    assert client.post(f"{path}/triage/{job.id}/suggestions/department", data={**data, "decision": "dismiss"}).status_code == 403
+    denied = client.post(f"/staff/reports/{water_id}/triage/{water_job.id}/reanalyze", data=data)
+    assert denied.status_code == 403 and "outside your staff scope" in denied.json()["detail"]
+    assert client.post(f"{path}/triage/{job.id}/reanalyze", data=data, follow_redirects=False).status_code == 303
+    with sessions() as session:
+        next_job = latest_triage_job(session, report.id)
+        assert next_job.payload["previous_job_id"] == job.id and next_job.payload["analysis_version"] == 2
+        actor = session.get_one(StaffUser, next_job.payload["requested_by"])
+        assert actor.username == "roads-worker"
+
+
+@pytest.mark.parametrize(("decision", "official", "expected"), [
+    ("apply", None, 303), ("dismiss", None, 303), ("apply", "medium", 403), ("dismiss", "high", 403),
+])
+def test_assigned_employee_review_is_limited_to_routine_priority(client, chat, sessions, decision, official, expected):
+    report = start_roads_work(client, chat, sessions)
+    with sessions.begin() as session:
+        current = session.get_one(Report, report.id)
+        current.description = "There is a pothole in the road beside Cedar Market."
+        current.priority = official
+    run_worker(sessions, FixtureEvidence(("road_damage", 1, "present")))
+    with sessions() as session:
+        result = latest_result(session, report.id)
+        assert result.policy_rule_id is not None, result.review_reason
+        assert session.get_one(PolicyRule, result.policy_rule_id).priority == "low"
+        job_id = result.job_id
+    sign_in_as(client, "roads-worker")
+    path = f"/staff/reports/{report.id}"
+    page = client.get(path)
+    assert ("Apply priority" in page.text and "Dismiss priority" in page.text) == (expected == 303)
+    assert "Apply department" not in page.text and "Dismiss department" not in page.text
+    data = {"csrf_token": csrf(page), "version": report.version, "decision": decision}
+    url = f"{path}/triage/{job_id}/suggestions"
+    assert client.post(f"{url}/department", data=data).status_code == 403
+    assert client.post(f"{url}/priority", data=data, follow_redirects=False).status_code == expected
+    with sessions() as session:
+        assert session.get_one(Report, report.id).priority == ("low" if expected == 303 and decision == "apply" else official)
+        entry = session.scalar(select(MunicipalAudit))
+        if expected == 303:
+            assert entry.action == ("suggestion_applied" if decision == "apply" else "suggestion_dismissed")
+            assert entry.actor_id == report.assignee_id and entry.after["suggestion"] == "priority"
+        else:
+            assert entry is None
+
+
+@pytest.mark.parametrize(("description", "fact", "category", "label", "active"), [
+    ("Water is leaking from a pipe beside the pavement.", "water_leak", "water", "Water", True),
+    ("حاوية النفايات ممتلئة عند المدخل", "waste_issue", "waste", "Waste", True),
+    ("The street light at the crossing is broken.", "streetlight_outage", "street_lighting", "Street lighting", True),
+    ("The street light at the crossing is broken.", "streetlight_outage", "street_lighting", "Street lighting", False),
+])
+def test_category_cross_check_is_advisory_for_a_grounded_active_mismatch(
+    client, chat, sessions, description, fact, category, label, active,
 ):
     seed_staff(sessions, role="admin")
     sign_in(client)
+    with sessions.begin() as session:
+        entry = session.scalars(select(ReportCategory).where(ReportCategory.code == category)).one()
+        entry.active = active
     report_id = submit_report(
         chat,
         sessions,
-        "Water is leaking from a pipe beside the pavement.",
+        description,
         category="roads",
         pilot=True,
     )
-    run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
+    run_worker(sessions, FixtureEvidence((fact, 1, "present")))
     page = client.get(f"/staff/reports/{report_id}")
-    assert "Review the submitted category and routing" in page.text
-    assert "The confirmed description points to <strong>Water</strong>" in page.text
+    assert ("Review the submitted category and routing" in page.text) == active
+    assert (f"The confirmed description points to <strong>{label}</strong>" in page.text) == active
+    assert ("Category evidence" in page.text) == active
     report = current_report(sessions)
     assert (
         report.category == "roads"
         and report.department_id is None
         and report.priority is None
     )
+
+
+def test_admin_category_correction_preserves_citizen_category_and_invalidates_old_mapping(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    report_id = submit_report(chat, sessions, "Water is leaking from a pipe beside the pavement.", category="roads", pilot=True)
+    original = current_report(sessions)
+    with sessions.begin() as session:
+        session.add(StaffUser(
+            username="roads-category-head", password_hash=password_hasher.hash(PASSWORD), role="head",
+            municipality_id=original.municipality_id, department_id=original.provisional_department_id,
+        ))
+        water = session.scalar(select(ReportCategory).where(ReportCategory.code == "water"))
+        water_department, resolution_hours = water.department_id, water.resolution_hours
+    run_worker(sessions, FixtureEvidence(("water_leak", 1, "present")))
+    with sessions() as session:
+        analysis_id = latest_result(session, report_id).job_id
+    path = f"/staff/reports/{report_id}"
+    choices = f"{path}/triage/{analysis_id}/suggestions"
+    sign_in_as(client, "roads-category-head")
+    detail = client.get(path)
+    assert "Apply category" not in detail.text and "Dismiss category" in detail.text
+    data = {"csrf_token": csrf(detail), "version": original.version, "decision": "apply"}
+    assert client.post(f"{choices}/category", data=data).status_code == 403
+    sign_in_as(client, "reviewer")
+    detail = client.get(path)
+    assert "Apply category" in detail.text
+    data["csrf_token"] = csrf(detail)
+    assert client.post(f"{choices}/category", data=data, follow_redirects=False).status_code == 303
+    report = current_report(sessions)
+    assert report.category == "water" and report.provisional_department_id == water_department
+    assert report.department_id is None and report.priority is None
+    assert report.resolution_target_hours == resolution_hours and report.review_due_at == original.review_due_at
+    assert client.post(f"{choices}/department", data={**data, "version": report.version}).status_code == 409
+    detail = client.get(path)
+    assert "Citizen-selected category</dt><dd>Roads" in detail.text
+    assert "Category suggestion applied" in detail.text and "Request re-analysis" in detail.text
+    with sessions() as session:
+        assert session.get_one(Draft, report.draft_id).category == "roads"
+        event = session.scalars(select(MunicipalAudit)).one()
+        assert (event.before["value"], event.after["value"]) == ("roads", "water")
+    sign_in_as(client, "roads-category-head")
+    assert client.get(path).status_code == 404
 
 
 def test_pilot_embedding_outage_retries_only_semantics_and_displays_eligible_closed_match(
@@ -327,12 +553,37 @@ def test_pilot_embedding_outage_retries_only_semantics_and_displays_eligible_clo
             ).semantic_similarity
             is None
         )
+        provenance = read_suggestion_provenance(job)
+        assert provenance.duplicates[earlier_id].embedding is None
+        assert provenance.duplicates[earlier_id].report_version == session.get_one(Report, earlier_id).version
     assert provider.calls == MAX_ATTEMPTS and len(evidence.received) == 1
     page = client.get(f"/staff/reports/{later_id}")
     assert "Duplicate embeddings unavailable" in page.text
     assert (
         f"/staff/reports/{earlier_id}" in page.text and "100% shared terms" in page.text
     )
+
+
+def test_duplicate_provenance_identifies_the_contributing_embedding(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    earlier_id = submit_report(chat, sessions, "Water leak near the school.", pilot=True)
+    later_id = submit_report(chat, sessions, "Broken pipe flooding the street.", pilot=True)
+
+    class SimilarEmbeddings:
+        def embed(self, texts):
+            return [[1.0] + [0.0] * 383 for _ in texts]
+
+    run_worker(sessions, FixtureEvidence(), embeddings=SimilarEmbeddings(), embedding_model="fixture-embedding")
+    with sessions() as session:
+        job = latest_triage_job(session, later_id)
+        candidate = session.get_one(DuplicateCandidate, (job.id, earlier_id))
+        assert candidate.semantic_similarity == 1.0
+        provenance = read_suggestion_provenance(job)
+        assert provenance.duplicates[earlier_id].embedding.model == "fixture-embedding"
+    page = client.get(f"/staff/reports/{later_id}")
+    assert "Multilingual embeddings · fixture-embedding" in page.text
+    assert "Confirm whether both reports describe the same incident." in page.text
 
 
 def test_created_active_category_reaches_pilot_intake_and_its_department_queue(
@@ -485,6 +736,9 @@ def test_pilot_duplicate_closure_preserves_primary_and_queues_private_notice(
             report.reference in notice.payload["text"]
             and primary.reference not in notice.payload["text"]
         )
+    assert workflow(client, report, "reopen_closed", reason="Cannot bypass confirmed linkage").status_code == 409
+    with sessions() as session:
+        assert session.get_one(ReportRelationship, later_id).primary_report_id == earlier_id
 
 
 def test_pilot_duplicate_matching_uses_written_location_and_mapped_department(
@@ -532,6 +786,73 @@ def workflow(client, report, action, *, version=None, files=None, **fields):
         files=files,
         follow_redirects=False,
     )
+
+
+def test_head_queue_entry_starts_only_current_eligible_reports_once(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    roads = submit_report(chat, sessions, pilot=True, category="roads")
+    water = submit_report(chat, sessions, pilot=True)
+    unclear = submit_report(chat, sessions, pilot=True, category="roads")
+    with sessions.begin() as session:
+        report = session.get_one(Report, roads)
+        session.add(StaffUser(
+            username="queue-head", password_hash=password_hasher.hash(PASSWORD), role="head",
+            municipality_id=report.municipality_id, department_id=report.provisional_department_id,
+        ))
+        invalid = session.get_one(Report, unclear)
+        invalid.location_kind, invalid.written_location = "written", "here"
+        invalid.latitude = invalid.longitude = None
+
+    path = "/staff/queue/enter"
+    assert client.post(path, data={"csrf_token": csrf(client.get("/staff")), "entries": [f"{roads}:1"]}).status_code == 403
+    sign_in_as(client, "queue-head")
+    queue = client.get("/staff")
+    assert f'value="{roads}:1"' in queue.text and f'value="{unclear}:1"' not in queue.text
+    assert 'id="head-queue-entry"' not in client.get("/staff?verification=true").text
+    with sessions.begin() as session:
+        report = session.get_one(Report, roads)
+        assert report.status == "submitted"
+        report.status_version += 1
+    entries = [f"{roads}:1", f"{water}:1", f"{unclear}:1"]
+    assert client.post(path, data={"csrf_token": "invalid", "entries": entries}).status_code == 403
+    data = {"csrf_token": csrf(queue), "entries": entries}
+    assert client.post(path, data=data, follow_redirects=False).status_code == 303
+    with sessions() as session:
+        assert [session.get_one(Report, key).status for key in (roads, water, unclear)] == ["submitted"] * 3
+    data["entries"] = [f"{roads}:2", *entries[1:]]
+    for _ in range(2):
+        assert client.post(path, data=data, follow_redirects=False).status_code == 303
+    with sessions() as session:
+        assert [session.get_one(Report, key).status for key in (roads, water, unclear)] == [
+            "under_review", "submitted", "submitted",
+        ]
+        reviewed = session.scalars(select(ReportEvent).where(ReportEvent.new_status == "under_review")).one()
+        assert reviewed.report_id == roads and reviewed.actor_id is None and reviewed.previous_status == "submitted"
+        assert session.scalars(select(TelegramJob).where(TelegramJob.event_key == f"status:{reviewed.id}")).one()
+
+
+def test_review_requires_usable_location_and_rejects_a_central_status_jump(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    chat.submit("roads")
+    report = current_report(sessions)
+    path = f"/staff/reports/{report.id}"
+    with sessions.begin() as session:
+        row = session.get_one(Report, report.id)
+        row.latitude = row.longitude = None
+        row.location_kind, row.written_location = "unclear", "Unknown"
+    assert "Start review" not in client.get(path).text
+    assert workflow(client, report, "review").status_code == 409
+    with sessions.begin() as session:
+        row = session.get_one(Report, report.id)
+        with pytest.raises(HTTPException) as denied:
+            record_transition(session, row, "closed", datetime.now(UTC), closure_type="verified")
+        assert denied.value.status_code == 409 and row.status == "submitted"
+        assert len(session.scalars(select(ReportEvent)).all()) == 1
+        row.location_kind, row.written_location = "written", "Market Street, Cedar School"
+    assert workflow(client, current_report(sessions), "review").status_code == 303
+    assert current_report(sessions).status == "under_review"
 
 
 def test_review_rejection_and_admin_reopening(client, chat, sessions):
@@ -1080,7 +1401,7 @@ def sign_in_as(client, username):
     )
 
 
-def start_roads_work(client, chat, sessions):
+def start_roads_work(client, chat, sessions, *, start=True):
     seed_staff(sessions, role="admin")
     sign_in(client)
     chat.submit("roads")
@@ -1123,8 +1444,50 @@ def start_roads_work(client, chat, sessions):
         follow_redirects=False,
     )
     assert assigned.status_code == 303
-    assert workflow(client, current_report(sessions), "start_work").status_code == 303
+    if start:
+        assert workflow(client, current_report(sessions), "start_work").status_code == 303
     return current_report(sessions)
+
+
+@pytest.mark.parametrize("start", [False, True])
+def test_assigned_employee_can_ask_work_question_without_workflow_transition(client, chat, sessions, start):
+    current = start_roads_work(client, chat, sessions, start=start)
+    path = f"/staff/reports/{current.id}"
+    sign_in_as(client, "roads-worker")
+    page = client.get(path)
+    assert "Ask citizen for work details" in page.text
+    assert workflow(client, current, "request_information", reason="Do not start formal wait").status_code == 403
+    data = {"csrf_token": csrf(page), "version": current.version, "question": "Which side of the synthetic curb?"}
+    assert client.post(f"{path}/work-question", data=data, follow_redirects=False).status_code == 303
+    assert client.post(f"{path}/work-question", data=data).status_code == 409
+    assert client.post(f"{path}/work-question", data={**data, "version": current.version + 1}).status_code == 409
+    assert "Waiting for a Telegram reply" in client.get(path).text
+    with sessions() as session:
+        asked = session.scalars(select(ReportEvent).where(ReportEvent.action == "work_question_asked")).one()
+        assert asked.actor_id == current.assignee_id
+        job = session.scalars(select(TelegramJob).where(TelegramJob.event_key == f"status:{asked.id}")).one()
+        assert job.payload["chat_id"] == CHAT_ID and data["question"] in job.payload["text"]
+        instruction = f"/reply {current.reference} {asked.id}"
+        assert instruction in job.payload["text"]
+    sender = FakeTelegram()
+    while deliver_next(sessions, sender):
+        pass
+    foreign = chat.message(text=f"{instruction} Foreign reply")
+    foreign["message"]["chat"]["id"] = foreign["message"]["from"]["id"] = CHAT_ID + 1
+    assert chat.post(foreign).status_code == 200
+    for _ in range(2):
+        assert chat.post(chat.message(text=f"{instruction} The east side.")).status_code == 200
+    page = client.get(path)
+    assert "The east side." in page.text and "Foreign reply" not in page.text
+    assert "Ask citizen for work details" in page.text
+    with sessions() as session:
+        answer = session.scalars(select(ReportEvent).where(ReportEvent.action == "work_question_answered")).one()
+        assert answer.actor_citizen_id == CHAT_ID and answer.reason == "The east side."
+        assert session.scalars(select(TelegramJob).where(TelegramJob.event_key == f"status:{answer.id}")).one()
+        final = session.get_one(Report, current.id)
+        assert (final.status, final.status_version, final.resolution_due_at) == (
+            current.status, current.status_version, current.resolution_due_at,
+        )
 
 
 def test_resolution_evidence_verification_and_corrective_reopen(client, chat, sessions):
@@ -1240,6 +1603,57 @@ def test_resolution_evidence_verification_and_corrective_reopen(client, chat, se
         and reopened.repaired_at is None
         and reopened.closed_at is None
     )
+
+
+def test_administrative_closure_correction_preserves_the_assignment_and_due_date(client, chat, sessions):
+    report = start_roads_work(client, chat, sessions)
+    due, assigned = report.resolution_due_at, report.assignee_id
+    assert workflow(client, report, "resolve", reason="Inspected the synthetic curb").status_code == 303
+    assert chat.post(chat.message(text=f"/reopen {report.reference} Check the curb")).status_code == 200
+    report = current_report(sessions)
+    path = f"/staff/reports/{report.id}"
+    assert "Close administratively" in client.get(path).text
+    assert workflow(client, report, "administrative_close", reason="Fixture correction").status_code == 303
+    closed = current_report(sessions)
+    assert closed.status == "closed" and closed.closure_type == "administrative"
+
+    sign_in_as(client, "roads-worker")
+    assert workflow(client, closed, "reopen_closed", reason="Review correction").status_code == 403
+    sign_in_as(client, "roads-head")
+    with sessions.begin() as session:
+        session.get_one(StaffUser, assigned).active = False
+    assert "Correct closure and return to work" not in client.get(path).text
+    assert workflow(client, closed, "reopen_closed", reason="Inactive assignment").status_code == 409
+    with sessions.begin() as session:
+        session.get_one(StaffUser, assigned).active = True
+    assert workflow(client, closed, "reopen_closed").status_code == 422
+    assert workflow(client, closed, "reopen_closed", reason="Resume assigned work").status_code == 303
+    reopened = current_report(sessions)
+    assert reopened.status == "in_progress" and reopened.closure_type is None and reopened.closed_at is None
+    assert (reopened.resolution_due_at, reopened.assignee_id) == (due, assigned)
+    assert workflow(client, reopened, "resolve", reason="Finished correcting the curb").status_code == 303
+    with sessions() as session:
+        assert pending_reopen_request(session, session.get_one(Report, reopened.id)) is None
+        event = session.scalar(select(ReportEvent).where(
+            ReportEvent.report_id == reopened.id, ReportEvent.previous_status == "closed",
+        ))
+        assert (event.new_status, event.reason) == ("in_progress", "Resume assigned work")
+        assert session.get_one(StaffUser, event.actor_id).username == "roads-head"
+        notice = session.scalar(select(TelegramJob).where(TelegramJob.event_key == f"status:{event.id}"))
+        assert notice.payload["chat_id"] == CHAT_ID and "Resume assigned work" not in notice.payload["text"]
+
+
+def test_closure_before_assignment_cannot_manufacture_a_work_state(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    chat.submit("roads")
+    report = current_report(sessions)
+    assert workflow(client, report, "administrative_close", reason="Synthetic intake mistake").status_code == 303
+    closed = current_report(sessions)
+    assert "Correct closure and return to work" not in client.get(f"/staff/reports/{report.id}").text
+    assert workflow(client, closed, "reopen_closed", reason="No approved work target").status_code == 409
+    saved = current_report(sessions)
+    assert saved.status == "closed" and saved.assignee_id is None and saved.resolution_due_at is None
 
 
 def test_citizen_reopen_requests_need_owner_and_head_or_admin_decision(

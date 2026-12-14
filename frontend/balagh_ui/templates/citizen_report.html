@@ -5,6 +5,7 @@
 <section class="panel detail-panel">
   <h2>وصف البلاغ</h2>
   <p dir="auto">{{ report.description }}</p>
+  <p>طريقة الإرسال {{ {"text": "نص", "voice": "تسجيل صوتي"}.get(input_provenance.method, "غير مسجّلة") }}</p>
   <p>تاريخ الإرسال <time datetime="{{ report.created_at.isoformat() }}"><bdi>{{ report.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</bdi></time></p>
   {% if question %}
   <h3>معلومات مطلوبة</h3>

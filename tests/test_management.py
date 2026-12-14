@@ -8,6 +8,7 @@ import pytest
 from pypdf import PdfReader
 from sqlalchemy import select
 
+from balagh.media_progress import finish_media_attempt, start_media_attempt
 from balagh.models import (
     CitizenFeedback,
     MunicipalAudit,
@@ -139,10 +140,31 @@ def test_workload_operating_metrics_maps_and_audit_enforce_report_scope(client, 
                 "state": "failed", "started_at": now.isoformat(), "finished_at": (now + timedelta(seconds=1)).isoformat(),
             },
         }}}
+        voice = TelegramJob(
+            event_key="management-fixture-asr", kind="transcribe",
+            payload={"draft_id": roads.draft_id.hex}, state="sent", attempts=1,
+        )
+        start_media_attempt(voice, now, "Fixture", "transcription")
+        finish_media_attempt(voice, now + timedelta(seconds=3), "succeeded")
+        photo = TelegramJob(
+            event_key="management-fixture-vision", kind="observe_photo", report_id=water_id,
+            payload={"position": 1}, state="sent", attempts=1,
+        )
+        start_media_attempt(photo, now, "Fixture", "vision")
+        finish_media_attempt(photo, now + timedelta(seconds=4), "retrying")
+        photo.attempts += 1
+        start_media_attempt(photo, now + timedelta(seconds=5), "Fixture", "vision")
+        finish_media_attempt(photo, now + timedelta(seconds=11), "succeeded")
+        session.add_all([voice, photo])
     page = client.get("/staff/workload")
     assert page.status_code == 200
     for expected in ("50.0% (1/2) changed", "3.00 / 5", "Evidence extraction", "2.00 s", "1 applied", "1 dismissed"):
         assert expected in page.text
+    assert "4 report jobs" in page.text
+    assert ("<td>Voice transcription</td><td>1</td><td>0</td>"
+            "<td>0.0% (0/1)</td><td>3.00 s</td>") in page.text
+    assert ("<td>Photo observation</td><td>2</td><td>0</td>"
+            "<td>50.0% (1/2)</td><td>5.00 s</td>") in page.text
     assert "PRIVATE TEST" not in page.text
     mapa = client.get("/staff/map")
     assert mapa.status_code == 200
@@ -168,6 +190,8 @@ def test_workload_operating_metrics_maps_and_audit_enforce_report_scope(client, 
     assert client.get(f"/staff/map?department_id={water_department}").status_code == 403
     page = client.get("/staff/workload")
     assert "5.00 / 5 from 1 responses" in page.text and "0 dismissed" in page.text
+    assert "2 report jobs" in page.text and "Voice transcription" in page.text
+    assert "<td>Photo observation</td>" not in page.text
     exported = client.get("/staff/audit.csv")
     assert exported.status_code == 200
     assert f"BLG-{roads_id:06d}" in exported.text and f"BLG-{water_id:06d}" not in exported.text

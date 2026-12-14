@@ -21,6 +21,7 @@ from balagh.models import (
 )
 from balagh.web import create_app
 from conftest import CHAT_ID, WEBHOOK_SECRET, DemoChat
+from test_staff import seed_staff, sign_in
 
 
 def test_knowledge_upgrade_preserves_pilot_settings(database_engine):
@@ -57,6 +58,77 @@ def test_new_runtime_accepts_telegram_on_0021_with_optional_features_disabled(da
         chat.submit("roads")
     with sessions() as session:
         assert session.scalars(select(Report)).one().category == "roads"
+
+
+def test_0024_runtime_and_upgrade_keep_report_and_job_data(database_engine):
+    config = Config("alembic.ini")
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0024")
+    settings = Settings(
+        _env_file=None, database_url=database_engine.url.render_as_string(hide_password=False),
+        staff_session_secret="old-schema-synthetic-session-secret",
+        staff_secure_cookie=False, telegram_webhook_secret=WEBHOOK_SECRET,
+        telegram_test_chat_ids=str(CHAT_ID), pilot_workflow_enabled=True, groq_usage_enabled=True,
+    )
+    sessions = sessionmaker(database_engine)
+    seed_staff(sessions, role="admin")
+    with TestClient(create_app(settings)) as client:
+        sign_in(client)
+        chat = DemoChat(client, sessions, count(200))
+        chat.submit("roads")
+        assert client.get("/staff/ai-settings").status_code == 404
+        assert client.get("/staff/provider-usage").status_code == 200
+        assert client.get("/staff/workload").status_code == 200
+        with sessions() as session:
+            report = session.scalars(select(Report)).one()
+            snapshot = report.id, report.description, report.status, report.draft_id
+            jobs = session.execute(
+                select(TelegramJob.id, TelegramJob.event_key, TelegramJob.state, TelegramJob.payload)
+                .order_by(TelegramJob.id)
+            ).all()
+        assert client.get(f"/staff/reports/{snapshot[0]}").status_code == 200
+
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+        command.check(config)
+        assert connection.scalar(text("SELECT count(*) FROM municipal_ai_settings")) == 0
+    with sessions() as session:
+        report = session.scalars(select(Report)).one()
+        assert snapshot == (report.id, report.description, report.status, report.draft_id)
+        assert session.execute(
+            select(TelegramJob.id, TelegramJob.event_key, TelegramJob.state, TelegramJob.payload)
+            .order_by(TelegramJob.id)
+        ).all() == jobs
+    after_upgrade = settings.model_copy(update={"municipal_ai_settings_enabled": True})
+    with TestClient(create_app(after_upgrade)) as client:
+        sign_in(client)
+        assert client.get("/staff/ai-settings").status_code == 200
+
+
+def test_0028_preserves_existing_jobs_and_accepts_staff_runs(database_engine):
+    config = Config("alembic.ini")
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0027")
+    with Session(database_engine) as session, session.begin():
+        session.add(TelegramJob(
+            event_key="fixture-existing-receipt", kind="message", payload={"text": "Synthetic receipt"},
+        ))
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0028")
+        command.check(config)
+    with Session(database_engine) as session, session.begin():
+        existing = session.scalar(select(TelegramJob).where(TelegramJob.event_key == "fixture-existing-receipt"))
+        assert (existing.kind, existing.state, existing.payload) == (
+            "message", "pending", {"text": "Synthetic receipt"},
+        )
+        session.add_all([
+            TelegramJob(event_key=f"fixture-{kind}", kind=kind, payload={})
+            for kind in ("staff_policy", "staff_analytics", "jenin_sync")
+        ])
 
 
 def test_upgrade_from_0005_keeps_reports_drafts_jobs_and_approval_history(database_engine):

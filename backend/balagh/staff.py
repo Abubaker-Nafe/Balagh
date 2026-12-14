@@ -13,12 +13,18 @@ from sqlalchemy import and_, func, select, update
 from sqlalchemy.orm import Session
 
 from balagh.db import find_category, municipal_categories
+from balagh.media_progress import (
+    media_attempts,
+    photo_observation_job,
+    transcription_jobs,
+)
 from balagh.models import (
     DEMO_MUNICIPALITY,
     DEMO_STATUS_LABELS,
     PRIORITIES,
     REPORT_STATUS_LABELS,
     Department,
+    Draft,
     MunicipalAudit,
     Report,
     ReportEvent,
@@ -29,9 +35,15 @@ from balagh.models import (
     TelegramJob,
 )
 from balagh.permissions import report_scope, staff_can
+from balagh.report_provenance import report_input_provenance
 from balagh.report_workflow import (
+    REVIEWERS,
+    WORK_STATUSES,
+    can_correct_closure,
     pending_information,
     pending_reopen_request,
+    pending_work_question,
+    pilot_transition_allowed,
     transition_options,
 )
 from balagh.staff_media import private_jpeg, require_media_signature, signed_media_path
@@ -371,6 +383,8 @@ def staff_queue(
             "waiting": waiting,
             "verification": verification,
             "can_verify": can_verify,
+            "head_queue_entries": [report for report, _ in reports if pilot_transition_allowed(report, "under_review", None)]
+            if reviewer.role == "head" and not (waiting or verification) else [],
             "queue_view": "verification=true" if verification else "waiting=true" if waiting else "",
             "page": page, "last_page": last_page,
             "previous_page": queue_page_url(category, page - 1, waiting=waiting, verification=verification) if page > 1 else "",
@@ -396,7 +410,17 @@ def report_detail(
 ):
     report = scoped_report(session, reviewer, report_id)
     category_entry = find_category(session, report.municipality_id, report.category)
+    submitted_category = None
+    if report.pilot_workflow:
+        code = session.scalar(select(Draft.category).where(
+            Draft.id == report.draft_id, Draft.chat_id == report.citizen_id, Draft.state == "submitted",
+        ))
+        if code and code != report.category:
+            original = find_category(session, report.municipality_id, code)
+            submitted_category = original.name if original else code.capitalize()
     reopen_request = pending_reopen_request(session, report)
+    now = datetime.now(UTC)
+    work_question = pending_work_question(session, report, now, request.app.state.information_wait)
     departments = session.scalars(
         select(Department)
         .where(Department.municipality_id == reviewer.municipality_id)
@@ -418,6 +442,10 @@ def report_detail(
     show_notes = report.pilot_workflow and staff_can(reviewer, "internal_note")
     internal_notes = session.execute(
         event_query.where(ReportEvent.action == "internal_note")
+    ).all() if show_notes else []
+    work_messages = session.execute(
+        event_query.where(ReportEvent.action.in_(("work_question_asked", "work_question_answered")))
+        .order_by(None).order_by(ReportEvent.id.desc()).limit(20)
     ).all() if show_notes else []
     resolution_rows = session.execute(
         select(ReportEvent, ResolutionPhoto.kind)
@@ -463,15 +491,23 @@ def report_detail(
             ReportPhoto.jpeg_bytes.is_not(None).label("stored"),
             ReportPhoto.observation,
             TelegramJob.state.label("status"),
+            TelegramJob.attempts,
+            TelegramJob.payload.label("job_payload"),
         )
-        .outerjoin(TelegramJob, and_(
-            TelegramJob.report_id == ReportPhoto.report_id,
-            TelegramJob.kind == "observe_photo",
-            func.coalesce(TelegramJob.payload["position"].as_integer(), 1) == ReportPhoto.position,
-        ))
+        .outerjoin(TelegramJob, photo_observation_job())
         .where(ReportPhoto.report_id == report.id)
         .order_by(ReportPhoto.position)
     ).all()
+    media_jobs = [
+        ("Voice transcription", job.state, job.attempts, media_attempts(job.payload))
+        for job in transcription_jobs(session, report)
+    ]
+    photo_attempts = {}
+    for photo in photos:
+        if photo.status is not None:
+            attempts = media_attempts(photo.job_payload)
+            photo_attempts[photo.position] = attempts
+            media_jobs.append((f"Photo {photo.position}", photo.status, photo.attempts, attempts))
     photo_paths = {}
     for photo in photos:
         if not photo.stored:
@@ -492,9 +528,12 @@ def report_detail(
         {
             "reviewer": reviewer,
             "report": report,
+            "input_provenance": report_input_provenance(session, report),
             "category_name": category_entry.name if category_entry else report.category.capitalize(),
+            "submitted_category": submitted_category,
             "workflow_options": transition_options(
                 report, reviewer.role, has_reopen_request=reopen_request is not None,
+                closure_correctable=reviewer.role in REVIEWERS and can_correct_closure(session, report),
             ),
             "reopen_request": reopen_request,
             "resolutions": resolutions,
@@ -503,7 +542,10 @@ def report_detail(
             "internal_notes": internal_notes,
             "information_request": information_request,
             "information_delivery": information_delivery,
-            "now": datetime.now(UTC),
+            "work_messages": work_messages,
+            "work_question": work_question,
+            "can_ask_work_question": show_notes and reviewer.role == "employee" and report.status in WORK_STATUSES,
+            "now": now,
             "departments": departments,
             "department_names": {
                 department.id: department.name for department in departments
@@ -512,6 +554,8 @@ def report_detail(
             "receipt": receipt,
             "photos": photos,
             "photo_paths": photo_paths,
+            "photo_attempts": photo_attempts,
+            "media_jobs": media_jobs,
             "triage": triage_context(session, report, reviewer),
             "assignees": assignees,
             "priorities": PRIORITIES,

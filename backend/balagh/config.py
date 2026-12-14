@@ -1,4 +1,5 @@
 from decimal import Decimal
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -48,7 +49,15 @@ class Settings(BaseSettings):
     groq_model_rates_usd: dict[str, GroqModelRates] = Field(default_factory=dict)
     duplicate_embeddings_enabled: bool = False
     report_embedding_cache_enabled: bool = False
+    municipal_ai_settings_enabled: bool = False
     knowledge_base_enabled: bool = False
+    staff_agent_jobs_enabled: bool = False
+    jenin_rag_enabled: bool = False
+    jenin_municipality_id: str = Field(default="jenin", min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9_-]*$")
+    jenin_corpus_root: Path = Path("knowledge_base/jenin")
+    jenin_model_cache: Path = Path("/opt/balagh/e5")
+    jenin_model_allow_download: bool = False
+    jenin_sync_admin_username: str = ""
     map_tile_url: str = ""
     map_tile_attribution: str = ""
     analytics_database_url: SecretStr = SecretStr("")

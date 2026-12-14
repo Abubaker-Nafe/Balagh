@@ -20,6 +20,7 @@ from balagh.staff import (
     templates,
 )
 from balagh.staff_exports import export_file, safe_csv_cell
+from balagh.triage.review import APPLIED, DISMISSED
 
 router = APIRouter(prefix="/staff")
 api_router = APIRouter(prefix="/api/v1")
@@ -75,9 +76,34 @@ def read_audit(session, reviewer, filters: AuditFilters, *, limit: int, offset: 
             ))
             .where(report_scope(reviewer), ReportEvent.created_at.between(start, end))
         )
+        suggestion_query = (
+            select(
+                MunicipalAudit.id.label("event_id"), literal("report").label("source"),
+                MunicipalAudit.created_at,
+                func.concat(
+                    MunicipalAudit.after["suggestion"].as_string(),
+                    case((MunicipalAudit.action == APPLIED, "_suggestion_applied"), else_="_suggestion_dismissed"),
+                ).label("action"),
+                Report.id.label("subject_id"),
+                func.coalesce(StaffUser.username, "Staff").label("actor"),
+                literal(None).label("previous_status"), literal(None).label("new_status"),
+            )
+            .select_from(MunicipalAudit)
+            .join(Report, and_(
+                Report.id == MunicipalAudit.subject_id, Report.municipality_id == MunicipalAudit.municipality_id,
+            ))
+            .outerjoin(StaffUser, and_(
+                StaffUser.id == MunicipalAudit.actor_id, StaffUser.municipality_id == Report.municipality_id,
+            ))
+            .where(
+                report_scope(reviewer), MunicipalAudit.created_at.between(start, end),
+                MunicipalAudit.action.in_((APPLIED, DISMISSED)),
+            )
+        )
         if filters.report_id is not None:
             report_query = report_query.where(Report.id == filters.report_id)
-        queries.append(report_query)
+            suggestion_query = suggestion_query.where(Report.id == filters.report_id)
+        queries.extend((report_query, suggestion_query))
     if reviewer.role == "admin" and filters.source != "reports" and filters.report_id is None:
         queries.append(
             select(
@@ -90,11 +116,14 @@ def read_audit(session, reviewer, filters: AuditFilters, *, limit: int, offset: 
             .outerjoin(StaffUser, and_(
                 StaffUser.id == MunicipalAudit.actor_id, StaffUser.municipality_id == MunicipalAudit.municipality_id,
             ))
-            .where(MunicipalAudit.municipality_id == reviewer.municipality_id, MunicipalAudit.created_at.between(start, end))
+            .where(
+                MunicipalAudit.municipality_id == reviewer.municipality_id, MunicipalAudit.created_at.between(start, end),
+                MunicipalAudit.action.not_in((APPLIED, DISMISSED)),
+            )
         )
     events = (union_all(*queries) if len(queries) > 1 else queries[0]).subquery()
     rows = session.execute(
-        select(events).order_by(events.c.created_at.desc(), events.c.source, events.c.event_id.desc())
+        select(events).order_by(events.c.created_at.desc(), events.c.source, events.c.event_id.desc(), events.c.action)
         .offset(offset).limit(limit)
     ).mappings().all()
     return [{**row, "created_at": row["created_at"].astimezone(UTC)} for row in rows], window

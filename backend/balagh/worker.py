@@ -1,6 +1,8 @@
 import logging
 import time
 from datetime import UTC, datetime, timedelta
+from enum import Enum, auto
+from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -9,6 +11,8 @@ from sqlalchemy import and_, or_, select, true
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, aliased, sessionmaker
 
+from balagh.analytics_agent import AnalyticsOutcome
+from balagh.analytics_db import AnalyticsReader
 from balagh.config import Settings
 from balagh.db import open_database
 from balagh.groq import GroqClient
@@ -17,25 +21,41 @@ from balagh.intake import (
     finish_transcription,
     transcription_draft,
 )
+from balagh.jenin_answers import JeninAnswers
+from balagh.jenin_embeddings import E5Worker
+from balagh.jenin_ingestion import synchronize_corpus
+from balagh.jenin_sync_jobs import JENIN_SYNC, queue_jenin_sync, run_jenin_sync
 from balagh.jobs import Claim, JobError, claimed_job
 from balagh.knowledge_ingestion import ingest_next
 from balagh.knowledge_telegram import public_answer_payload
-from balagh.media import GroqMediaProvider, MediaProcessor
+from balagh.media import GroqMediaProvider, MediaModels, MediaProcessor
+from balagh.media_progress import MEDIA_KINDS, finish_media_attempt, start_media_attempt
 from balagh.models import (
+    DEMO_MUNICIPALITY,
     CitizenAccount,
     Report,
     ReportPhoto,
+    StaffUser,
     TelegramDeliveryAttempt,
     TelegramJob,
 )
+from balagh.municipal_ai import municipal_ai_features
 from balagh.provider_usage import GroqUsage, provider_municipality
 from balagh.report_workflow import expire_next_information_request
+from balagh.staff_agent_jobs import (
+    STAFF_AGENT_KINDS,
+    PolicySearchResult,
+    StaffAgentResult,
+    finish_staff_agent,
+    run_staff_agent,
+)
 from balagh.telegram import TelegramClient
 from balagh.triage.checkpoints import TriageCheckpoints
 from balagh.triage.embeddings import (
     EMBEDDING_MODEL,
     EMBEDDING_MODEL_VERSION,
     EmbeddingProvider,
+    EmbeddingUnavailable,
     FastEmbedProvider,
 )
 from balagh.triage.evidence import GroqEvidenceProvider
@@ -54,8 +74,13 @@ class MessageSender(Protocol):
     def send_message(self, payload: dict[str, Any]) -> int | None: ...
 
 
+class MediaResult(Enum):
+    DISABLED = auto()
+
+
 def claim_next(
-    session: Session, now: datetime, kinds: tuple[str, ...] | None = None
+    session: Session, now: datetime, kinds: tuple[str, ...] | None = None,
+    *, media_models: MediaModels | None = None,
 ) -> Claim | None:
     supported = TelegramJob.kind.in_(kinds) if kinds is not None else true()
     expired = and_(TelegramJob.state == "sending", TelegramJob.lease_until <= now)
@@ -98,10 +123,17 @@ def claim_next(
         return None
     if job.state == "sending":
         record_delivery_attempt(session, job, now, "lease_expired")
+        if job.kind in MEDIA_KINDS:
+            finish_media_attempt(job, now, "lease_expired")
     job.state = "sending"
     job.attempts += 1
     job.lease_until = now + LEASE_DURATION
     job.lease_token = uuid4()
+    if job.kind in MEDIA_KINDS:
+        model = None
+        if media_models is not None:
+            model = media_models.transcription if job.kind == "transcribe" else media_models.vision
+        start_media_attempt(job, now, media_models.provider if media_models else None, model)
     return Claim(
         job.id, job.lease_token, job.attempts, job.kind, job.report_id, job.payload
     )
@@ -131,7 +163,7 @@ def finish_job(
     job: TelegramJob,
     now: datetime,
     error: JobError | None,
-    result: str | TriageResult | None = None,
+    result: str | TriageResult | MediaResult | StaffAgentResult | None = None,
     *,
     message_id: int | None = None,
     lease_expired: bool = False,
@@ -150,18 +182,34 @@ def finish_job(
         retry_seconds = max(base_delay * 2 ** (cycle_attempts - 1), error.retry_after)
         job.run_at = now + timedelta(seconds=retry_seconds)
         record_delivery_attempt(session, job, now, "retry")
+        if job.kind in MEDIA_KINDS:
+            finish_media_attempt(job, now, "retrying")
         return
     job.state = "failed" if error else "sent"
     job.sent_at = None if error else now
     record_delivery_attempt(
         session, job, now, "lease_expired" if lease_expired else job.state, message_id
     )
-    if job.kind == "transcribe":
-        finish_transcription(session, job, result if isinstance(result, str) else None)
-    elif job.kind == "observe_photo" and isinstance(result, str):
-        session.get_one(ReportPhoto, (job.report_id, job.payload.get("position", 1))).observation = result
+    if job.kind in MEDIA_KINDS:
+        if job.kind == "transcribe":
+            saved = finish_transcription(session, job, result if isinstance(result, str) else None, now)
+        else:
+            saved = isinstance(result, str)
+            if saved:
+                photo = session.get_one(ReportPhoto, (job.report_id, job.payload.get("position", 1)))
+                photo.observation = result
+        if lease_expired:
+            finish_media_attempt(job, now, "lease_expired")
+        elif error:
+            finish_media_attempt(job, now, "failed")
+        elif result is MediaResult.DISABLED:
+            finish_media_attempt(job, now, "disabled")
+        else:
+            finish_media_attempt(job, now, "succeeded" if saved and isinstance(result, str) else "superseded")
     elif job.kind == "triage" and isinstance(result, TriageResult):
         save_triage(session, job, result)
+    elif job.kind in STAFF_AGENT_KINDS:
+        finish_staff_agent(session, job, result if isinstance(result, (AnalyticsOutcome, PolicySearchResult)) else None)
 
 
 def finish_claim(
@@ -169,7 +217,7 @@ def finish_claim(
     claim: Claim,
     now: datetime,
     error: JobError | None,
-    result: str | TriageResult | None = None,
+    result: str | TriageResult | MediaResult | StaffAgentResult | None = None,
     *,
     message_id: int | None = None,
 ) -> str | None:
@@ -181,13 +229,20 @@ def finish_claim(
 
 
 def process_media(
-    sessions: sessionmaker[Session], claim: Claim, media: MediaProcessor
-) -> str | None:
+    sessions: sessionmaker[Session], claim: Claim, media: MediaProcessor,
+    *, municipal_ai_settings_enabled: bool = False,
+) -> str | MediaResult | None:
     if claim.kind == "transcribe":
         with sessions() as session:
             draft = transcription_draft(session, claim.payload)
-            file_id = draft.voice_file_id if draft else None
-        return media.transcribe(file_id) if file_id else None
+            if draft is None:
+                return None
+            file_id = draft.voice_file_id
+            if not municipal_ai_features(session, DEMO_MUNICIPALITY, municipal_ai_settings_enabled).transcription:
+                return MediaResult.DISABLED
+        if not file_id:
+            raise JobError("Telegram voice file is missing", retryable=False)
+        return media.transcribe(file_id)
 
     photo_key = (claim.report_id, claim.payload.get("position", 1))
     with sessions() as session:
@@ -199,6 +254,7 @@ def process_media(
         pilot, municipality_id = session.execute(
             select(Report.pilot_workflow, Report.municipality_id).where(Report.id == claim.report_id)
         ).one()
+        observe = municipal_ai_features(session, municipality_id, municipal_ai_settings_enabled).photo_observation
     if jpeg is None:
         if not file_id:
             raise JobError("Telegram photo is missing", retryable=False)
@@ -211,6 +267,8 @@ def process_media(
             photo = session.get_one(ReportPhoto, photo_key)
             photo.jpeg_bytes = jpeg
             photo.telegram_file_id = None
+    if not observe:
+        return MediaResult.DISABLED
     with provider_municipality(municipality_id):
         return media.provider.observe(jpeg)
 
@@ -224,19 +282,28 @@ def deliver_next(
     website_links: WebsiteLinks | None = None,
     knowledge_enabled: bool = False,
     knowledge_embeddings: EmbeddingProvider | None = None,
+    jenin_answers: JeninAnswers | None = None,
+    jenin_sync_root: Path | None = None,
+    staff_agent_jobs_enabled: bool = False,
+    analytics_reader: AnalyticsReader | None = None,
+    municipal_ai_settings_enabled: bool = False,
     pilot_lookback_days: int = 90,
     pilot_radius_meters: int = 150,
 ) -> bool:
     kinds = ["message"]
     if media is not None:
-        kinds.extend(("transcribe", "observe_photo"))
+        kinds.extend(MEDIA_KINDS)
     if triage is not None:
         kinds.append("triage")
+    if staff_agent_jobs_enabled:
+        kinds.extend(STAFF_AGENT_KINDS)
+        if jenin_answers and jenin_sync_root:
+            kinds.append(JENIN_SYNC)
     with sessions.begin() as session:
         now = datetime.now(UTC)
         expired_draft = expire_next_idle_draft(session, now)
         expired_request = expire_next_information_request(session, now)
-        claim = claim_next(session, now, tuple(kinds))
+        claim = claim_next(session, now, tuple(kinds), media_models=media.models if media else None)
     if claim is None:
         return expired_draft or expired_request
 
@@ -247,8 +314,9 @@ def deliver_next(
         if claim.kind == "message":
             payload = claim.payload
             recipient_id = payload.get("chat_id")
+            prepare_jenin = False
             if isinstance(recipient_id, int):
-                with sessions() as session:
+                with sessions.begin() as session:
                     citizen = session.get(CitizenAccount, recipient_id)
                     if citizen is not None and citizen.blocked:
                         raise JobError("Citizen access is blocked", retryable=False)
@@ -257,10 +325,26 @@ def deliver_next(
                             raise JobError("Website links are disabled", retryable=False)
                         payload = website_links.delivery_payload(session, payload, datetime.now(UTC))
                     elif "knowledge_question" in payload:
-                        payload = public_answer_payload(
-                            session, payload, knowledge_embeddings, enabled=knowledge_enabled,
-                            public_base_url=website_links.origin if website_links else "",
+                        municipality = payload.get("knowledge_municipality", DEMO_MUNICIPALITY)
+                        is_jenin = payload.get("knowledge_corpus") == "jenin"
+                        configured = (
+                            jenin_answers is not None and municipality == jenin_answers.municipality
+                            if is_jenin else knowledge_enabled and municipality == DEMO_MUNICIPALITY
                         )
+                        enabled = configured and municipal_ai_features(
+                            session, municipality, municipal_ai_settings_enabled,
+                        ).public_policy_answers
+                        if is_jenin and enabled:
+                            prepare_jenin = True
+                        else:
+                            payload = public_answer_payload(
+                                session, claim, knowledge_embeddings, enabled=enabled,
+                                public_base_url=website_links.origin if website_links else "",
+                            )
+            if prepare_jenin:
+                payload = jenin_answers.reply(
+                    sessions, claim, use_municipal_settings=municipal_ai_settings_enabled,
+                )
             message_id = sender.send_message(payload)
         elif (
             claim.kind == "triage"
@@ -271,6 +355,7 @@ def deliver_next(
                 report_input = prepare_triage(
                     session, claim.report_id, pilot_lookback_days=pilot_lookback_days,
                     pilot_radius_meters=pilot_radius_meters,
+                    municipal_ai_settings_enabled=municipal_ai_settings_enabled,
                 )
             checkpoints = TriageCheckpoints(
                 sessions, claim, report_input.report.version,
@@ -278,8 +363,19 @@ def deliver_next(
             )
             with provider_municipality(report_input.report.municipality_id):
                 result = triage.run(report_input, checkpoints)
+        elif claim.kind in STAFF_AGENT_KINDS:
+            result = run_staff_agent(
+                sessions, claim, analytics_reader,
+                municipal_ai_settings_enabled=municipal_ai_settings_enabled,
+                jenin_municipality=jenin_answers.municipality if jenin_answers else None,
+                jenin_embeddings=jenin_answers.embeddings if jenin_answers else None,
+            )
+        elif claim.kind == JENIN_SYNC and jenin_answers and jenin_sync_root:
+            run_jenin_sync(sessions, claim, jenin_sync_root, jenin_answers.municipality, jenin_answers.embeddings)
         elif media is not None:
-            result = process_media(sessions, claim, media)
+            result = process_media(
+                sessions, claim, media, municipal_ai_settings_enabled=municipal_ai_settings_enabled,
+            )
         else:
             raise JobError("Media processing is unavailable", retryable=False)
     except JobError as exc:
@@ -287,10 +383,45 @@ def deliver_next(
     with sessions.begin() as session:
         state = finish_claim(session, claim, datetime.now(UTC), error, result, message_id=message_id)
     logger.info(
-        "Telegram job_id=%s kind=%s attempt=%s state=%s",
+        "%s job_id=%s kind=%s attempt=%s state=%s",
+        "Staff agent" if claim.kind in (*STAFF_AGENT_KINDS, JENIN_SYNC) else "Telegram",
         claim.job_id, claim.kind, claim.attempts, state or "stale",
     )
     return True
+
+
+def configure_jenin(
+    settings: Settings, sessions: sessionmaker[Session], groq: GroqClient,
+) -> JeninAnswers | None:
+    if not settings.jenin_rag_enabled:
+        return None
+    provider = E5Worker(settings.jenin_model_cache, allow_download=settings.jenin_model_allow_download)
+    if settings.jenin_sync_admin_username:
+        try:
+            result = None
+            with sessions.begin() as session:
+                actor = session.scalar(select(StaffUser).where(
+                    StaffUser.municipality_id == settings.jenin_municipality_id,
+                    StaffUser.username == settings.jenin_sync_admin_username,
+                    StaffUser.role == "admin", StaffUser.active.is_(True),
+                ))
+                if actor is None:
+                    raise PermissionError("An active Jenin Administrator is required.")
+                if settings.staff_agent_jobs_enabled:
+                    queue_jenin_sync(session, actor, settings.jenin_corpus_root)
+                else:
+                    result = synchronize_corpus(session, settings.jenin_corpus_root, provider, actor)
+            if result is not None:
+                logger.info(
+                    "Jenin corpus synchronized documents=%s indexed=%s retired=%s",
+                    result.documents, result.indexed, result.retired,
+                )
+        except (DBAPIError, OSError, PermissionError, ValueError, EmbeddingUnavailable) as error:
+            logger.warning("Jenin corpus synchronization failed (%s).", type(error).__name__)
+    return JeninAnswers(
+        settings.jenin_municipality_id, provider, groq,
+        settings.jenin_corpus_root / "config" / "00_system_prompt.md",
+    )
 
 
 def main() -> None:
@@ -309,6 +440,11 @@ def main() -> None:
     ) else None
     engine = open_database(settings.database_url, settings.database_schema)
     sessions = sessionmaker(engine)
+    analytics_url = settings.analytics_database_url.get_secret_value()
+    analytics = (
+        AnalyticsReader(open_database(analytics_url, settings.database_schema))
+        if settings.staff_agent_jobs_enabled and analytics_url else None
+    )
     usage = GroqUsage(sessions, settings) if settings.groq_usage_enabled else None
     report_embeddings = (
         ReportEmbeddingCache(sessions, embeddings, EMBEDDING_MODEL_VERSION)
@@ -317,10 +453,10 @@ def main() -> None:
     try:
         with httpx.Client(timeout=10) as client:
             telegram = TelegramClient(token, client)
-            media = MediaProcessor(
-                telegram, GroqMediaProvider(settings, client, usage), settings.pilot_image_max_bytes,
-            )
+            media_provider = GroqMediaProvider(settings, client, usage)
+            media = MediaProcessor(telegram, media_provider, settings.pilot_image_max_bytes, media_provider.models)
             groq = GroqClient(settings.groq_api_key.get_secret_value(), client, usage)
+            jenin_answers = configure_jenin(settings, sessions, groq)
             triage = TriageWorkflow(
                 GroqEvidenceProvider(groq, settings.groq_triage_model),
                 embeddings if settings.duplicate_embeddings_enabled else None,
@@ -333,6 +469,11 @@ def main() -> None:
                     handled = deliver_next(
                         sessions, telegram, media, triage, website_links=website_links,
                         knowledge_enabled=settings.knowledge_base_enabled, knowledge_embeddings=embeddings,
+                        jenin_answers=jenin_answers,
+                        jenin_sync_root=settings.jenin_corpus_root if settings.jenin_sync_admin_username else None,
+                        staff_agent_jobs_enabled=settings.staff_agent_jobs_enabled,
+                        analytics_reader=analytics,
+                        municipal_ai_settings_enabled=settings.municipal_ai_settings_enabled,
                         pilot_lookback_days=settings.pilot_duplicate_lookback_days,
                         pilot_radius_meters=settings.pilot_duplicate_radius_meters,
                     )
@@ -346,6 +487,8 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        if analytics is not None:
+            analytics.engine.dispose()
         engine.dispose()
 
 

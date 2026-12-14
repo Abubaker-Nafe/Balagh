@@ -130,8 +130,8 @@
       <tr><td>{{ stage.label }}</td><td>{{ stage.runs }}</td><td>{{ stage.pending }}</td><td>{{ compliance(stage.failed, stage.runs) }}</td><td>{{ "%.2f s"|format(stage.average_seconds) if stage.average_seconds is not none else 'Unavailable' }}</td></tr>
     {% endfor %}</tbody></table>
   </div>
-  <p class="field-caption">Stage timings include saved triage checkpoints. Report jobs include photo observation and triage.</p>
-  {% else %}<p class="field-caption">No saved triage stage timings for these reports.</p>{% endif %}
+  <p class="field-caption">Report jobs include voice transcription, photo observation, and triage. Stage counts include recorded attempts. Average duration uses measured runs.</p>
+  {% else %}<p class="field-caption">No saved processing stage timings for these reports.</p>{% endif %}
 </section>
 {% if volume %}
 <section class="panel detail-panel">

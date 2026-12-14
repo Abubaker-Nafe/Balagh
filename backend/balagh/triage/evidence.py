@@ -11,7 +11,8 @@ from balagh.groq import GroqClient
 from balagh.jobs import JobError
 
 Fact = Literal[
-    "water_leak", "road_damage", "school_access_blocked", "emergency_route_blocked"
+    "water_leak", "road_damage", "school_access_blocked", "emergency_route_blocked",
+    "waste_issue", "streetlight_outage",
 ]
 Assessment = Literal["present", "absent", "uncertain"]
 
@@ -20,6 +21,8 @@ FACTS: dict[Fact, str] = {
     "road_damage": "A pothole or damage to the road surface",
     "school_access_blocked": "An entrance or access route to a school is blocked by the issue",
     "emergency_route_blocked": "The only route for emergency vehicles is blocked",
+    "waste_issue": "Trash is dumped or accumulated in public, or a public bin is overflowing",
+    "streetlight_outage": "A streetlight is damaged or no longer lighting the street",
 }
 TRIAGE_TEMPERATURE = 0.2
 TRIAGE_MAX_COMPLETION_TOKENS = 1000
@@ -253,7 +256,7 @@ def assess_fact(fact: Fact, value: str, source: str) -> Assessment | None:
             and mentions(value, _ACCESS)
             and mentions(value, _BLOCKED + _OPEN)
         )
-    else:
+    elif fact == "emergency_route_blocked":
         qualifies = (
             source == "description"
             and mentions(value, ("الوحيد", "الوحيدة", "only"))
@@ -261,6 +264,21 @@ def assess_fact(fact: Fact, value: str, source: str) -> Assessment | None:
             and mentions(value, _ACCESS + ("طريق", "road"))
             and mentions(value, _BLOCKED + _OPEN)
         )
+    elif fact == "waste_issue":
+        qualifies = mentions(value, (
+            "نفايات", "قمامة", "زبالة", "trash", "garbage", "rubbish", "waste", "dumpster",
+        )) and mentions(value, (
+            "متراكمة", "مكدسة", "مكب", "ممتلئة", "مليانة", "overflowing", "overflowed",
+            "pile", "piles", "dumped", "accumulated",
+        ))
+    else:
+        qualifies = mentions(value, (
+            "إنارة الشارع", "إنارة الشوارع", "مصباح الشارع", "عامود الإنارة", "عمود الإنارة",
+            "streetlight", "streetlights", "street light", "street lights", "street lighting",
+        )) and mentions(value, (
+            "معطل", "بعطل", "خربان", "مطفأ", "مطفية", "لا يعمل", "broken", "outage",
+            "out", "dark", "stopped working", "isn't working", "doesn't work",
+        ))
     if not qualifies:
         return None
     if mentions(value, _UNCERTAIN):
@@ -360,20 +378,21 @@ def photo_links_blockage_to_issue(photo: str, issues: tuple[str, ...]) -> bool:
     return False
 
 
-def photo_supports_school_blockage(
+def school_blockage_observations(
     description: str, observations: list[Observation], confirmed_facts: set[str]
-) -> bool:
+) -> list[int]:
     issue_phrases = tuple(
         phrase
         for fact, phrases in _ISSUE_PHRASES.items()
         if fact in confirmed_facts
         for phrase in phrases
     )
-    return any(
-        item.source == "photo"
+    return [
+        index
+        for index, item in enumerate(observations)
+        if item.source == "photo"
         and item.fact == "school_access_blocked"
         and item.assessment == "present"
         and same_school_access(description, item.quote)
         and photo_links_blockage_to_issue(item.quote, issue_phrases)
-        for item in observations
-    )
+    ]

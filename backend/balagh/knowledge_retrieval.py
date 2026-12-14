@@ -1,9 +1,11 @@
 import re
 from dataclasses import dataclass
+from typing import Literal
 
 from sqlalchemy import and_, func, literal, literal_column, or_, select
 from sqlalchemy.orm import Session
 
+from balagh.jenin_embeddings import E5_VERSION
 from balagh.knowledge_database import KNOWLEDGE_SEARCH_PATH
 from balagh.knowledge_ingestion import MODEL_VERSION, embed_texts, search_text
 from balagh.knowledge_models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
@@ -18,6 +20,7 @@ STOP_WORDS = frozenset(search_text(
     "متى اين ما ماذا كيف هل في على من الى عن هذا هذه عند كم يمكن"
 ).split())
 SENTENCE_END = re.compile(r"(?:[.!?؟؛](?=\s)|\n+)")
+VectorLookup = Literal["disabled", "no_terms", "unavailable", "used"]
 
 
 @dataclass(frozen=True)
@@ -30,10 +33,17 @@ class KnowledgeSource:
     section: str
     page: int | None
     content: str
+    source_url: str | None = None
 
     @property
     def reference(self) -> str:
         return f"{self.title} · v{self.version} · {self.section}"
+
+
+@dataclass(frozen=True)
+class RetrievalResult:
+    sources: list[KnowledgeSource]
+    vector_lookup: VectorLookup
 
 
 def source_rows(reviewer: StaffUser | None):
@@ -65,6 +75,7 @@ def source_rows(reviewer: StaffUser | None):
         ))
         .where(
             KnowledgeChunk.municipality_id == municipal_id,
+            KnowledgeChunk.embedding_model != E5_VERSION,
             KnowledgeVersion.status == "active",
             KnowledgeDocument.deleted_at.is_(None),
             access,
@@ -75,6 +86,16 @@ def source_rows(reviewer: StaffUser | None):
 def get_source(session: Session, chunk_id: int, reviewer: StaffUser | None = None) -> KnowledgeSource | None:
     row = session.execute(source_rows(reviewer).where(KnowledgeChunk.id == chunk_id)).one_or_none()
     return KnowledgeSource(*row) if row else None
+
+
+def get_sources(session: Session, chunk_ids: list[int], reviewer: StaffUser) -> list[KnowledgeSource]:
+    if not chunk_ids:
+        return []
+    sources = {
+        row[0]: KnowledgeSource(*row)
+        for row in session.execute(source_rows(reviewer).where(KnowledgeChunk.id.in_(chunk_ids)))
+    }
+    return [sources[chunk_id] for chunk_id in chunk_ids if chunk_id in sources]
 
 
 def terms_for(text: str) -> list[str]:
@@ -88,9 +109,16 @@ def retrieve(
     session: Session, question: str, provider: EmbeddingProvider | None,
     reviewer: StaffUser | None = None,
 ) -> list[KnowledgeSource]:
+    return retrieve_with_outcome(session, question, provider, reviewer).sources
+
+
+def retrieve_with_outcome(
+    session: Session, question: str, provider: EmbeddingProvider | None,
+    reviewer: StaffUser | None = None,
+) -> RetrievalResult:
     terms = terms_for(question)[:24]
     if not terms:
-        return []
+        return RetrievalResult([], "no_terms")
     session.execute(KNOWLEDGE_SEARCH_PATH)
     scoped = source_rows(reviewer)
     tsquery = func.to_tsquery(literal_column("'simple'::regconfig"), " | ".join(terms))
@@ -107,13 +135,15 @@ def retrieve(
         .limit(SEARCH_LIMIT)
     ).all()
     dense = []
+    vector_lookup: VectorLookup = "disabled"
     if provider is not None:
         try:
             [vector] = embed_texts(provider, [question])
         except EmbeddingUnavailable:
             # Exact source lookup remains available during a model outage.
-            pass
+            vector_lookup = "unavailable"
         else:
+            vector_lookup = "used"
             distance = KnowledgeChunk.embedding.cosine_distance(vector)
             dense = session.scalars(
                 scoped.with_only_columns(KnowledgeChunk.id)
@@ -131,7 +161,7 @@ def retrieve(
         for rank, chunk_id in enumerate(ranking, 1):
             ranks[chunk_id] = ranks.get(chunk_id, 0.0) + 1 / (60 + rank)
     if not ranks:
-        return []
+        return RetrievalResult([], vector_lookup)
     # Recheck scope and active version after ranking. A concurrent activation
     # may have retired a chunk between the candidate queries and this read.
     sources = {
@@ -142,7 +172,7 @@ def retrieve(
     for chunk_id in sorted(sources, key=lambda item: (-ranks[item], item)):
         source = sources[chunk_id]
         unique.setdefault((source.document_id, source.content), source)
-    return list(unique.values())[:8]
+    return RetrievalResult(list(unique.values())[:8], vector_lookup)
 
 
 def evidence_terms(text: str) -> set[str]:

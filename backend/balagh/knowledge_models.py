@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
+    ARRAY,
     BigInteger,
     CheckConstraint,
     Computed,
@@ -143,6 +144,85 @@ class KnowledgeConversation(Base):
         BigInteger, ForeignKey("citizen_accounts.telegram_user_id"), primary_key=True, autoincrement=False,
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class CorpusDocument(Base):
+    __tablename__ = "knowledge_corpus_documents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("document_id", "municipality_id"),
+            ("knowledge_documents.id", "knowledge_documents.municipality_id"),
+            name="corpus_document_scope",
+        ),
+        UniqueConstraint("document_id"),
+    )
+
+    municipality_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    corpus: Mapped[str] = mapped_column(String(32), primary_key=True)
+    path: Mapped[str] = mapped_column(String(180), primary_key=True)
+    document_id: Mapped[int] = mapped_column(BigInteger)
+    indexed_sha256: Mapped[str] = mapped_column(String(64))
+
+
+class CorpusSource(Base):
+    __tablename__ = "knowledge_corpus_sources"
+    __table_args__ = (
+        CheckConstraint("status IN ('ACTIVE', 'UNAVAILABLE')", name="corpus_source_status"),
+        CheckConstraint(
+            "source_type IN ('OFFICIAL', 'OFFICIAL_BUT_RECHECK', 'UNKNOWN')",
+            name="corpus_source_type",
+        ),
+    )
+
+    municipality_id: Mapped[str] = mapped_column(ForeignKey("municipalities.id"), primary_key=True)
+    corpus: Mapped[str] = mapped_column(String(32), primary_key=True)
+    source_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(180))
+    url: Mapped[str | None] = mapped_column(String(2048))
+    source_type: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(12))
+
+
+class CorpusChunk(Base):
+    __tablename__ = "knowledge_corpus_chunks"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ("municipality_id", "corpus", "source_id"),
+            ("knowledge_corpus_sources.municipality_id", "knowledge_corpus_sources.corpus",
+             "knowledge_corpus_sources.source_id"),
+            name="corpus_chunk_source",
+        ),
+        CheckConstraint("audience IN ('citizen', 'staff')", name="corpus_chunk_audience"),
+        CheckConstraint(
+            "verification IN ('unmapped', 'unverified', 'verified')", name="corpus_chunk_verification",
+        ),
+        CheckConstraint(
+            "verification <> 'verified' OR (source_id IS NOT NULL AND checked_on IS NOT NULL)",
+            name="corpus_chunk_verified_source",
+        ),
+        CheckConstraint(
+            "valid_from IS NULL OR valid_until IS NULL OR valid_from <= valid_until",
+            name="corpus_chunk_dates",
+        ),
+        Index("corpus_chunk_content", "municipality_id", "corpus", "content_sha256"),
+    )
+
+    chunk_id: Mapped[int] = mapped_column(
+        ForeignKey("knowledge_chunks.id", ondelete="CASCADE"), primary_key=True, autoincrement=False,
+    )
+    municipality_id: Mapped[str] = mapped_column(String(32))
+    corpus: Mapped[str] = mapped_column(String(32))
+    stable_id: Mapped[str] = mapped_column(String(64))
+    content_sha256: Mapped[str] = mapped_column(String(64))
+    source_id: Mapped[str | None] = mapped_column(String(64))
+    source_url: Mapped[str | None] = mapped_column(String(2048))
+    topic: Mapped[str] = mapped_column(String(80))
+    breadcrumb: Mapped[list[str]] = mapped_column(ARRAY(String(180)))
+    audience: Mapped[str] = mapped_column(String(8))
+    verification: Mapped[str] = mapped_column(String(12))
+    checked_on: Mapped[date | None]
+    valid_from: Mapped[date | None]
+    valid_until: Mapped[date | None]
 
 
 Index("knowledge_chunks_fts", KnowledgeChunk.search_vector, postgresql_using="gin")

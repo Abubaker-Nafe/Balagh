@@ -35,6 +35,8 @@ from balagh.models import (
     TelegramJob,
     TelegramUpdate,
 )
+from balagh.municipal_ai import municipal_ai_features
+from balagh.report_provenance import InputMethod, known_input_method
 from balagh.report_workflow import (
     PUBLIC_STATUS,
     reopen_from_telegram,
@@ -357,7 +359,7 @@ def advance_description(draft: Draft) -> None:
         move_draft(draft, "photos" if draft.pilot_workflow else "location")
 
 
-def save_description(draft: Draft, description: str, *, input_method: str = "text") -> None:
+def save_description(draft: Draft, description: str, *, input_method: InputMethod = "text") -> None:
     draft.description = description
     draft.input_method = input_method
     draft.voice_file_id = None
@@ -406,15 +408,16 @@ def lock_chat(session: Session, chat_id: int) -> None:
 
 
 def finish_transcription(
-    session: Session, job: TelegramJob, transcript: str | None
-) -> None:
+    session: Session, job: TelegramJob, transcript: str | None, now: datetime,
+) -> bool:
     lock_chat(session, job.payload["chat_id"])
     draft = transcription_draft(session, job.payload)
-    if draft is None or expire_if_idle(session, draft, datetime.now(UTC)):
-        return
+    if draft is None or expire_if_idle(session, draft, now):
+        return False
     draft.transcript = transcript
     move_draft(draft, "voice_review" if transcript else "voice_failed")
     send_prompt(session, f"voice-result:{job.id}", draft)
+    return True
 
 
 def attach_photo(draft: Draft, message: Message, *, max_bytes: int) -> str:
@@ -682,6 +685,10 @@ def handle_callback(
                 move_draft(draft, "category")
                 send_prompt(session, event_key, draft, "هذا النوع غير متاح حالياً.")
                 return None
+            if not known_input_method(draft.input_method):
+                move_draft(draft, "description")
+                send_prompt(session, event_key, draft, "أعد إرسال الوصف نصاً أو بتسجيل صوتي لتأكيد طريقة الإرسال.")
+                return None
             submit_report(session, draft, category, now, information_wait)
             return None
         if action == "edit_photos" and draft.pilot_workflow:
@@ -705,6 +712,9 @@ def process_update(
     *, pilot: bool, information_wait: timedelta, pilot_image_max_bytes: int,
     website_links: WebsiteLinks | None = None,
     knowledge_enabled: bool = False,
+    municipal_ai_settings_enabled: bool = False,
+    knowledge_municipality: str = DEMO_MUNICIPALITY,
+    knowledge_corpus: str | None = None,
 ) -> dict:
     statement = (
         insert(TelegramUpdate)
@@ -736,7 +746,7 @@ def process_update(
     event_key = f"update:{update.update_id}"
     message_text = (update.message.text or "").strip() if update.message else ""
     if message_text == "/reply" or message_text.startswith("/reply "):
-        reply_to_information(session, chat_id, event_key, message_text, now)
+        reply_to_information(session, chat_id, event_key, message_text, now, information_wait)
         return {"ok": True}
     if message_text == "/reopen" or message_text.startswith("/reopen "):
         reopen_from_telegram(session, chat_id, event_key, message_text, now)
@@ -745,6 +755,10 @@ def process_update(
     if knowledge_enabled and handle_knowledge_input(
         session, chat_id, event_key, now,
         callback=(callback.data or "") if callback else None, text=message_text,
+        municipality=knowledge_municipality, corpus=knowledge_corpus,
+        available=municipal_ai_features(
+            session, knowledge_municipality, municipal_ai_settings_enabled,
+        ).public_policy_answers,
     ):
         if callback:
             return {"method": "answerCallbackQuery", "callback_query_id": callback.id}

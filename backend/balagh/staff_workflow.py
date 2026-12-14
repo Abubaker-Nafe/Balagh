@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
 
@@ -16,18 +17,24 @@ from balagh.models import (
     ReportEvent,
     ResolutionPhoto,
 )
+from balagh.permissions import report_scope
 from balagh.report_workflow import (
     PUBLIC_STATUS,
     STAFF_TRANSITIONS,
+    ask_work_question,
+    can_correct_closure,
     pending_reopen_request,
+    pilot_transition_allowed,
     queue_citizen_notice,
     record_transition,
     transition_options,
 )
 from balagh.staff import (
+    QUEUE_PAGE_SIZE,
     DatabaseSession,
     PageReviewer,
     Reviewer,
+    queue_page_url,
     report_listing,
     require_action,
     scoped_department,
@@ -38,6 +45,35 @@ from balagh.staff import (
 from balagh.staff_media import private_jpeg, require_media_signature
 
 router = APIRouter(prefix="/staff")
+
+
+@router.post("/queue/enter")
+def enter_head_queue(
+    request: Request, session: DatabaseSession, reviewer: Reviewer,
+    csrf_token: Annotated[str, Form()],
+    entries: Annotated[list[str], Form(min_length=1, max_length=QUEUE_PAGE_SIZE)],
+    page: Annotated[int, Form(ge=1, le=100_000)] = 1,
+):
+    verify_csrf(request, csrf_token)
+    if reviewer.role != "head":
+        raise HTTPException(status_code=403, detail="A department Head must open this queue.")
+    versions = {}
+    for entry in entries:
+        match = re.fullmatch(r"([1-9][0-9]{0,17}):([1-9][0-9]{0,9})", entry)
+        if match is None:
+            raise HTTPException(status_code=422, detail="Refresh the department queue.")
+        versions[int(match[1])] = int(match[2])
+    reports = session.scalars(
+        select(Report).where(
+            report_scope(reviewer), Report.id.in_(versions), Report.status == "submitted", Report.pilot_workflow.is_(True),
+        ).order_by(Report.id).with_for_update()
+    ).all()
+    now = datetime.now(UTC)
+    for report in reports:
+        if report.status_version == versions[report.id] and pilot_transition_allowed(report, "under_review", None):
+            record_transition(session, report, "under_review", now, reason="Entered the active department Head queue.")
+    session.commit()
+    return RedirectResponse(queue_page_url(None, page, waiting=False, verification=False), status_code=303)
 
 
 def resolution_photo_bytes(upload: UploadFile, max_bytes: int) -> bytes:
@@ -220,7 +256,10 @@ def change_pilot_status(
     reopen_request = pending_reopen_request(session, report)
     if (
         report.version != version or report.status_version != status_version
-        or action not in transition_options(report, reviewer.role, has_reopen_request=reopen_request is not None)
+        or action not in transition_options(
+            report, reviewer.role, has_reopen_request=reopen_request is not None,
+            closure_correctable=action == "reopen_closed" and can_correct_closure(session, report),
+        )
     ):
         raise HTTPException(status_code=409, detail="This action is unavailable. Refresh the report.")
     reason = reason.strip()
@@ -289,12 +328,32 @@ def change_pilot_status(
                 "approve_reopen": "reopen_approved",
             }.get(action, "status_changed"),
             reason=reason if rule.reason_label else None,
-            closure_type={"administrative_close": "administrative", "verify_resolution": "verified"}.get(action),
+            closure_type=rule.closure_type,
         )
         session.add_all([
             ResolutionPhoto(event_id=event.id, kind=kind, jpeg_bytes=content)
             for kind, content in photos.items()
         ])
+    session.commit()
+    return RedirectResponse(request.url_for("report_detail", report_id=report.id).path, status_code=303)
+
+
+@router.post("/reports/{report_id}/work-question")
+def send_work_question(
+    request: Request, session: DatabaseSession, reviewer: Reviewer, report_id: int,
+    csrf_token: Annotated[str, Form()], version: Annotated[int, Form(gt=0)],
+    question: Annotated[str, Form(max_length=250)],
+):
+    verify_csrf(request, csrf_token)
+    if reviewer.role != "employee":
+        raise HTTPException(status_code=403, detail="The assigned Employee can ask a work question.")
+    report = scoped_report(session, reviewer, report_id, lock=True)
+    if report.version != version:
+        raise HTTPException(status_code=409, detail="The report changed. Refresh before asking.")
+    question = question.strip()
+    if not question or "\x00" in question:
+        raise HTTPException(status_code=422, detail="Enter a valid question.")
+    ask_work_question(session, report, reviewer, question, datetime.now(UTC), request.app.state.information_wait)
     session.commit()
     return RedirectResponse(request.url_for("report_detail", report_id=report.id).path, status_code=303)
 

@@ -1,7 +1,7 @@
 import logging
 from collections import defaultdict
 from collections.abc import Callable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import timedelta
 
 from langgraph.graph import END, START, StateGraph
@@ -17,6 +17,7 @@ from balagh.triage.checkpoints import (
     fingerprint,
 )
 from balagh.triage.duplicates import (
+    DUPLICATE_RANKER_VERSION,
     MATCH_WINDOW,
     MAX_DISTANCE_METERS,
     Candidate,
@@ -29,9 +30,15 @@ from balagh.triage.evidence import (
     Excerpt,
     Observation,
     mentions_school,
-    photo_supports_school_blockage,
     report_excerpts,
+    school_blockage_observations,
     verify_observations,
+)
+from balagh.triage.provenance import (
+    DuplicateEvidence,
+    ModelSource,
+    SuggestionProvenance,
+    find_category_hint,
 )
 from balagh.triage.report_embeddings import ReportEmbeddingCache
 
@@ -48,6 +55,11 @@ class TriageInput:
     match_window: timedelta = MATCH_WINDOW
     match_radius: int = MAX_DISTANCE_METERS
     compatible_categories: frozenset[str] | None = None
+    evidence_and_priority: bool = True
+    semantic_duplicates: bool = True
+    category_id: int | None = None
+    active_categories: frozenset[str] = frozenset()
+    photo_models: dict[int, ModelSource] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -59,6 +71,7 @@ class TriageResult:
     observations: list[Observation]
     candidates: list[Candidate]
     policy_snapshot: dict | None = None
+    provenance: SuggestionProvenance | None = None
 
 
 class TriageState(TypedDict, total=False):
@@ -72,17 +85,20 @@ class TriageState(TypedDict, total=False):
     duplicate_retry: JobError | None
     policy_rule_id: int | None
     review_reason: str | None
+    priority_observations: list[int]
     candidates: list[Candidate]
 
 
 class PolicyRecommendation(TypedDict):
     policy_rule_id: int | None
     review_reason: str | None
+    priority_observations: list[int]
 
 
 OBSERVATIONS = TypeAdapter(list[Observation])
 CANDIDATES = TypeAdapter(list[Candidate])
 POLICY_RECOMMENDATION = TypeAdapter(PolicyRecommendation)
+PRIORITY_EVALUATOR_VERSION = 2
 
 
 def execute_stage[T](
@@ -117,27 +133,16 @@ def policy_snapshot(rule: PolicyRule) -> dict:
 
 
 def select_policy(state: TriageState) -> PolicyRecommendation:
+    observations = state["observations"]
     assessments: dict[str, set[str]] = defaultdict(set)
-    for observation in state["observations"]:
+    for observation in observations:
         assessments[observation.fact].add(observation.assessment)
     if any({"present", "absent"} <= values for values in assessments.values()):
         return {
             "policy_rule_id": None,
             "review_reason": "The report evidence conflicts. Review the original sources.",
+            "priority_observations": [],
         }
-    if mentions_school(state["excerpts"]) and not (
-        assessments["school_access_blocked"] & {"present", "absent"}
-    ):
-        return {
-            "policy_rule_id": None,
-            "review_reason": "The report mentions a school. Verify whether the issue blocks access.",
-        }
-    if any(values == {"uncertain"} for values in assessments.values()):
-        return {
-            "policy_rule_id": None,
-            "review_reason": "The evidence leaves a policy condition uncertain.",
-        }
-
     supported = {fact for fact, values in assessments.items() if "present" in values}
     rule = max(
         (
@@ -148,34 +153,68 @@ def select_policy(state: TriageState) -> PolicyRecommendation:
         key=lambda rule: PRIORITIES.index(rule.priority),
         default=None,
     )
+    critical_without_school_access = (
+        rule is not None
+        and rule.priority == "critical"
+        and "school_access_blocked" not in rule.conditions
+    )
+    if (
+        not critical_without_school_access
+        and mentions_school(state["excerpts"])
+        and not (assessments["school_access_blocked"] & {"present", "absent"})
+    ):
+        return {
+            "policy_rule_id": None,
+            "review_reason": "The report mentions a school. Verify whether the issue blocks access.",
+            "priority_observations": [],
+        }
+    if any(
+        values == {"uncertain"} and (fact != "school_access_blocked" or not critical_without_school_access)
+        for fact, values in assessments.items()
+    ):
+        return {
+            "policy_rule_id": None,
+            "review_reason": "The evidence leaves a policy condition uncertain.",
+            "priority_observations": [],
+        }
     if rule is None:
         return {
             "policy_rule_id": None,
             "review_reason": "The available evidence does not establish a priority rule.",
+            "priority_observations": [],
         }
+    supporting = [
+        index for index, item in enumerate(observations)
+        if item.assessment == "present" and item.fact in rule.conditions
+    ]
     if rule.priority in ("high", "critical"):
+        confirmed = [index for index in supporting if observations[index].source == "description"]
         confirmed_facts = {
-            item.fact
-            for item in state["observations"]
-            if item.source == "description" and item.assessment == "present"
+            observations[index].fact for index in confirmed
         }
         photo_conditions = set(rule.conditions) - confirmed_facts
-        if photo_conditions and (
-            photo_conditions != {"school_access_blocked"}
-            or not photo_supports_school_blockage(
+        photo_evidence = []
+        if photo_conditions == {"school_access_blocked"}:
+            photo_evidence = school_blockage_observations(
                 state["report_input"].report.description,
-                state["observations"],
-                confirmed_facts.intersection(rule.conditions),
+                observations,
+                confirmed_facts,
             )
-        ):
+        if photo_conditions and not photo_evidence:
             return {
                 "policy_rule_id": None,
                 "review_reason": (
                     "The photo does not establish that the blocked access and "
                     "the reported issue are part of the same incident."
                 ),
+                "priority_observations": [],
             }
-    return {"policy_rule_id": rule.id, "review_reason": None}
+        supporting = confirmed + photo_evidence
+    return {
+        "policy_rule_id": rule.id,
+        "review_reason": None,
+        "priority_observations": sorted(supporting),
+    }
 
 
 class TriageWorkflow:
@@ -205,6 +244,8 @@ class TriageWorkflow:
 
     def _extract_observations(self, state: TriageState) -> dict:
         report_input = state["report_input"]
+        if not report_input.evidence_and_priority:
+            return {"observations": [], "evidence_available": False, "evidence_retry": None}
         excerpts = report_excerpts(
             report_input.report.description, report_input.photo_observations
         )
@@ -225,6 +266,11 @@ class TriageWorkflow:
         }
 
     def _apply_policy(self, state: TriageState) -> dict:
+        if not state["report_input"].evidence_and_priority:
+            return {
+                "policy_rule_id": None,
+                "review_reason": "AI evidence and priority suggestions are paused. Review the source material manually.",
+            }
         if not state["evidence_available"]:
             return {
                 "policy_rule_id": None,
@@ -234,6 +280,7 @@ class TriageWorkflow:
             state,
             "priority",
             fingerprint(
+                PRIORITY_EVALUATOR_VERSION,
                 [asdict(item) for item in state["excerpts"]],
                 [asdict(item) for item in state["observations"]],
                 [
@@ -295,7 +342,7 @@ class TriageWorkflow:
         )
         candidates = lexical.value or []
         retry = lexical.retry
-        if self._embeddings is not None and eligible:
+        if report_input.semantic_duplicates and self._embeddings is not None and eligible:
 
             def semantic_candidates() -> list[Candidate]:
                 try:
@@ -358,12 +405,41 @@ class TriageWorkflow:
             )
         policy_id = result["policy_rule_id"]
         rule = next((rule for rule in report_input.rules if rule.id == policy_id), None)
+        report = report_input.report
+        observations = result["observations"]
+        candidates = result["candidates"]
+        category_hint = find_category_hint(observations, report.category) if report.pilot_workflow else None
+        if category_hint and category_hint.code not in report_input.active_categories:
+            category_hint = None
+        versions = {item.id: item.version for item in report_input.older_reports}
+        provenance = SuggestionProvenance(
+            submitted_category=report.category,
+            category_id=report_input.category_id,
+            category_hint=category_hint,
+            priority_observations=result.get("priority_observations", []),
+            priority_evaluator_version=PRIORITY_EVALUATOR_VERSION,
+            extraction=ModelSource(
+                provider="Groq" if self._evidence_model else "Evidence provider",
+                model=self._evidence_model,
+            ) if result["evidence_available"] else None,
+            photo_models=report_input.photo_models,
+            duplicate_ranker_version=DUPLICATE_RANKER_VERSION,
+            duplicates={
+                item.matched_report_id: DuplicateEvidence(
+                    report_version=versions[item.matched_report_id],
+                    embedding=ModelSource(provider="Multilingual embeddings", model=self._embedding_model)
+                    if item.semantic_similarity is not None else None,
+                )
+                for item in candidates
+            },
+        )
         return TriageResult(
-            report_input.report.version,
+            report.version,
             report_input.department_id,
             policy_id,
             result["review_reason"],
-            result["observations"],
-            result["candidates"],
+            observations,
+            candidates,
             policy_snapshot(rule) if rule is not None else None,
+            provenance,
         )

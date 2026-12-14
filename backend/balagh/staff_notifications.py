@@ -27,6 +27,8 @@ router = APIRouter(prefix="/staff/notifications")
 NOTICE_LABELS = {
     "info_requested": "Request for information",
     "info_provided": "Citizen reply acknowledgement",
+    "work_question_asked": "Work question",
+    "work_question_answered": "Work reply acknowledgement",
     "duplicate_confirmed": "Duplicate closure",
     "resolution_submitted": "Resolution submitted",
     "reopen_declined": "Reopening decision",

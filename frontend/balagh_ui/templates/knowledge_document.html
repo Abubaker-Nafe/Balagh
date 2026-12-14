@@ -6,6 +6,9 @@
   <h1 dir="auto">{{ document.title }}</h1>
   <p>{{ "Active version " ~ active_number if active_number else "Inactive" }}</p>
 </header>
+{% if corpus_version %}
+<p class="field-caption">Synchronize this document from the local worker after editing the Jenin corpus.</p>
+{% else %}
 <section class="panel detail-panel">
   <form method="post" action="/staff/knowledge/{{ document.id }}/versions" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
@@ -29,6 +32,7 @@
     <button class="secondary-button" type="submit">Upload new version</button>
   </form>
 </section>
+{% endif %}
 <div class="category-grid">
   {% for version, job, department in versions %}
   <section class="panel detail-panel">
@@ -45,7 +49,7 @@
       <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
       <input type="hidden" name="active_number" value="{{ active_number }}">
       <input type="hidden" name="version_number" value="{{ version.number }}">
-      {% if version.status in ("ready", "retired") %}
+      {% if version.status == "ready" or (version.status == "retired" and not corpus_version) %}
       <fieldset class="form-field">
         <legend>Activate for retrieval</legend>
         {% if version.access_scope == "public" %}
@@ -56,7 +60,7 @@
       {% elif version.status == "active" %}
       <button class="secondary-button" name="action" value="deactivate">Deactivate version</button>
       {% endif %}
-      <button class="secondary-button" name="action" value="reindex">Re-index as new version</button>
+      {% if not corpus_version %}<button class="secondary-button" name="action" value="reindex">Re-index as new version</button>{% endif %}
     </form>
     {% endif %}
   </section>

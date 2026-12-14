@@ -25,12 +25,14 @@ dependencies = [
     "python-multipart>=0.0.20,<1",
     "reportlab>=4.4,<5",
     "sqlalchemy>=2.0.40,<2.1",
+    "tzdata>=2025.2",
     "uvicorn>=0.34,<1",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=8.3,<10"]
 embeddings = ["fastembed>=0.9,<1"]
+jenin = ["huggingface-hub>=0.34,<2", "onnxruntime>=1.22,<2", "tokenizers>=0.22,<1", "numpy>=1.26,<3"]
 
 [tool.setuptools.packages.find]
 where = ["backend", "frontend"]

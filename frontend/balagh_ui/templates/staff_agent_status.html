@@ -1,0 +1,14 @@
+{% if job %}
+<section class="panel detail-panel" aria-live="polite">
+  {% if job.kind == "jenin_sync" %}<h2>Jenin corpus synchronization</h2>{% endif %}
+  <p><strong>{{ {"pending": "Queued", "sending": "Running", "sent": "Completed", "failed": "Run failed"}[job.state] }}</strong>
+    · {{ job.payload.provider }} · {{ job.attempts }} {{ "attempt" if job.attempts == 1 else "attempts" }}</p>
+  {% if job.payload.model %}<p class="field-caption">{{ job.payload.model }}</p>{% endif %}
+  {% if job.payload.get("result", {}).get("vector_lookup") == "unavailable" %}<p>Text matching completed after local embedding failed.</p>{% endif %}
+  {% if job.kind == "jenin_sync" and job.state == "sent" %}
+  <p>{{ job.payload.result.indexed }} indexed · {{ job.payload.result.unchanged }} unchanged · {{ job.payload.result.retired }} removed from the corpus</p>
+  {% endif %}
+  {% if job.last_error %}<p>{{ job.last_error }}</p>{% endif %}
+  {% if job.state in ("pending", "sending") %}<a href="{{ request.url.path }}">Refresh result</a>{% endif %}
+</section>
+{% endif %}

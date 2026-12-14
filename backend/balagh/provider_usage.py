@@ -13,7 +13,7 @@ from balagh.config import GroqModelRates, Settings
 from balagh.jobs import JobError
 from balagh.models import DEMO_MUNICIPALITY, ProviderRequest
 
-ProviderOperation = Literal["transcription", "vision", "triage"]
+ProviderOperation = Literal["transcription", "vision", "triage", "knowledge"]
 _municipality = ContextVar("provider_municipality", default=DEMO_MUNICIPALITY)
 logger = logging.getLogger(__name__)
 

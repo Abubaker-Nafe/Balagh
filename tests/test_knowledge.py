@@ -23,17 +23,31 @@ from balagh.knowledge_models import (
 )
 from balagh.knowledge_parser import SourceSection
 from balagh.knowledge_retrieval import retrieve
-from balagh.knowledge_telegram import NO_PUBLIC_SOURCE
-from balagh.models import Department, Draft, MunicipalAudit, Municipality, StaffUser
+from balagh.knowledge_telegram import (
+    ANSWER_RESULT,
+    NO_PUBLIC_SOURCE,
+    PUBLIC_ANSWERS_PAUSED,
+)
+from balagh.models import (
+    Department,
+    Draft,
+    MunicipalAISettings,
+    MunicipalAudit,
+    Municipality,
+    StaffUser,
+    TelegramJob,
+)
+from balagh.staff_agent_jobs import STAFF_AGENT_KINDS
+from balagh.telegram import TelegramError
 from balagh.triage.embeddings import EmbeddingUnavailable
-from balagh.worker import deliver_next
+from balagh.worker import MAX_ATTEMPTS, claim_next, deliver_next
 from test_staff import csrf, seed_staff, sign_in
 from test_worker import FakeTelegram
 
 
 @pytest.fixture
 def settings(settings):
-    return settings.model_copy(update={"knowledge_base_enabled": True})
+    return settings.model_copy(update={"knowledge_base_enabled": True, "municipal_ai_settings_enabled": True})
 
 
 class FixtureKnowledgeEmbeddings:
@@ -77,6 +91,70 @@ def finish_indexing(sessions, provider=None):
         if not ingest_next(sessions, provider):
             return
     pytest.fail("The ingestion queue did not settle.")
+
+
+def queue_policy_search(client):
+    path = "/staff/knowledge/search"
+    response = client.post(path, data={
+        "csrf_token": csrf(client.get(path)), "question": "يفتح مكتب البلدية الساعة التاسعة",
+    }, follow_redirects=False)
+    assert response.status_code == 303
+    return response.headers["location"]
+
+
+def test_staff_policy_job_resumes_and_rechecks_retired_sources(client, sessions):
+    client.app.state.staff_agent_jobs_enabled = True
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    document = upload(client)
+    finish_indexing(sessions)
+    assert change(client, document, "activate", confirmed=True).status_code == 303
+    run = queue_policy_search(client)
+    job_id = int(run.rsplit("/", 1)[1])
+    assert "Queued" in client.get(run).text
+    with sessions.begin() as session:
+        claim = claim_next(session, datetime.now(UTC), STAFF_AGENT_KINDS)
+        assert claim.job_id == job_id
+        session.get_one(TelegramJob, job_id).lease_until = datetime.now(UTC) - timedelta(seconds=1)
+    sender = FakeTelegram()
+    assert deliver_next(sessions, sender, staff_agent_jobs_enabled=True)
+    assert not sender.deliveries
+    with sessions() as session:
+        job = session.get_one(TelegramJob, job_id)
+        assert job.state == "sent" and job.attempts == 2
+        assert "input" not in job.payload
+        assert isinstance(job.payload["result"]["cited_source"], int)
+    assert "Verified excerpt" in client.get(run).text
+    assert change(client, document, "deactivate", active=1).status_code == 303
+    assert "No verified source supports an answer" in client.get(run).text
+    assert "Synthetic hours" not in client.get(run).text
+
+
+def test_malformed_staff_policy_output_retries_then_has_inspectable_failure(client, sessions, monkeypatch):
+    client.app.state.staff_agent_jobs_enabled = True
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    run = queue_policy_search(client)
+    job_id = int(run.rsplit("/", 1)[1])
+    monkeypatch.setattr(
+        "balagh.staff_agent_jobs.run_policy_search",
+        lambda *_: {"sources": [1], "cited_source": 2, "excerpt": "An invalid citation cannot be shown."},
+    )
+    sender = FakeTelegram()
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        assert deliver_next(sessions, sender, staff_agent_jobs_enabled=True)
+        with sessions.begin() as session:
+            job = session.get_one(TelegramJob, job_id)
+            assert job.attempts == attempt and "result" not in job.payload
+            if attempt < MAX_ATTEMPTS:
+                assert job.state == "pending" and "input" in job.payload
+                job.run_at = datetime.now(UTC) - timedelta(seconds=1)
+            else:
+                assert job.state == "failed" and "input" not in job.payload
+    page = client.get(run)
+    assert "Run failed" in page.text and "invalid structured output" in page.text
+    assert "An invalid citation cannot be shown." not in page.text
+    assert not sender.deliveries
 
 
 def test_document_activation_replacement_deactivation_reindex_and_deletion(client, sessions):
@@ -298,3 +376,88 @@ def test_telegram_public_citations_abstention_and_draft_preservation(client, cha
     with sessions() as session:
         draft = session.get_one(Draft, before[0])
         assert before == (draft.id, draft.version, draft.state, draft.expires_at)
+
+
+def test_policy_lookup_pause_applies_to_queued_questions_and_preserves_draft(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    form = client.get("/staff/knowledge/search")
+    assert form.status_code == 200
+    chat.enter_category("roads")
+    assert chat.post(chat.callback("menu:ask")).status_code == 200
+    assert chat.post(chat.message(text="What hours is the office open?")).status_code == 200
+    with sessions.begin() as session:
+        draft = session.scalars(select(Draft)).one()
+        previous = (draft.version, draft.state)
+        session.add(MunicipalAISettings(
+            municipality_id="demo", public_policy_answers=False, staff_policy_search=False,
+        ))
+    assert chat.post(chat.message(text="Can I apply today?")).status_code == 200
+    provider = FixtureKnowledgeEmbeddings()
+    sender = FakeTelegram()
+    while deliver_next(
+        sessions, sender, knowledge_enabled=True, knowledge_embeddings=provider,
+        municipal_ai_settings_enabled=True,
+    ):
+        pass
+    assert not provider.calls
+    assert sum(reply["text"] == PUBLIC_ANSWERS_PAUSED for reply in sender.deliveries) == 2
+    assert client.get("/staff/knowledge/search").status_code == 403
+    assert client.post("/staff/knowledge/search", data={
+        "csrf_token": csrf(form), "question": "What hours is the office open?",
+    }).status_code == 403
+    assert client.get("/staff/knowledge").status_code == 200
+    with sessions() as session:
+        draft = session.scalars(select(Draft)).one()
+        assert previous == (draft.version, draft.state)
+        assert session.get(KnowledgeConversation, draft.chat_id) is None
+
+
+@pytest.mark.parametrize("retire_source", [False, True])
+def test_public_answer_retry_reuses_recorded_lookup_and_checks_source_access(
+    client, chat, sessions, retire_source,
+):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    href = upload(client)
+    finish_indexing(sessions)
+    assert change(client, href, "activate", confirmed=True).status_code == 303
+
+    provider = FixtureKnowledgeEmbeddings(fail=True)
+    question = "متى يفتح مكتب البلدية؟"
+    assert chat.post(chat.message(text=f"/ask {question}")).status_code == 200
+    pending_answer = select(TelegramJob).where(
+        TelegramJob.payload["knowledge_question"].astext == question,
+    )
+
+    class FirstDeliveryUnavailable(FakeTelegram):
+        def send_message(self, payload):
+            assert "الساعة التاسعة" in payload["text"]
+            assert ANSWER_RESULT not in payload
+            with sessions() as session:
+                record = session.scalars(pending_answer).one().payload[ANSWER_RESULT]
+                assert record["outcome"] == "answered" and record["vector_lookup"] == "unavailable"
+                assert record["configured_embedding_model"] == MODEL_VERSION
+                assert record["source_chunk_id"] > 0
+            raise TelegramError("Fixture delivery timeout")
+
+    assert deliver_next(sessions, FirstDeliveryUnavailable(), knowledge_enabled=True, knowledge_embeddings=provider)
+    if retire_source:
+        assert change(client, href, "deactivate", active=1).status_code == 303
+    with sessions.begin() as session:
+        job = session.scalars(pending_answer).one()
+        assert job.state == "pending"
+        recorded = job.payload[ANSWER_RESULT]
+        job.run_at = datetime.now(UTC) - timedelta(seconds=1)
+
+    sender = FakeTelegram()
+    assert deliver_next(sessions, sender, knowledge_enabled=True, knowledge_embeddings=provider)
+    assert len(provider.calls) == 1
+    [message] = sender.deliveries
+    if retire_source:
+        assert message["text"] == NO_PUBLIC_SOURCE
+    else:
+        assert "الساعة التاسعة" in message["text"] and "المصدر:" in message["text"]
+    with sessions() as session:
+        job = session.scalars(pending_answer).one()
+        assert job.state == "sent" and job.payload[ANSWER_RESULT] == recorded
