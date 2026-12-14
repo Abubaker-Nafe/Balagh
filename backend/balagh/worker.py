@@ -63,6 +63,7 @@ from balagh.triage.report_embeddings import ReportEmbeddingCache
 from balagh.triage.store import prepare_triage, save_triage
 from balagh.triage.workflow import TriageResult, TriageWorkflow
 from balagh.website_links import WebsiteLinks
+from balagh.worker_health import CHECK_IN_INTERVAL_SECONDS, record_check_in
 
 MAX_ATTEMPTS = 3
 LEASE_DURATION = timedelta(seconds=60)
@@ -464,8 +465,13 @@ def main() -> None:
                 embedding_model=EMBEDDING_MODEL_VERSION if report_embeddings else EMBEDDING_MODEL,
                 report_embeddings=report_embeddings,
             )
+            next_check_in = 0.0
             while True:
                 try:
+                    if settings.worker_health_enabled and time.monotonic() >= next_check_in:
+                        with sessions.begin() as session:
+                            record_check_in(session)
+                        next_check_in = time.monotonic() + CHECK_IN_INTERVAL_SECONDS
                     handled = deliver_next(
                         sessions, telegram, media, triage, website_links=website_links,
                         knowledge_enabled=settings.knowledge_base_enabled, knowledge_embeddings=embeddings,

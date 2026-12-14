@@ -119,7 +119,6 @@ def test_0028_preserves_existing_jobs_and_accepts_staff_runs(database_engine):
     with database_engine.connect() as connection:
         config.attributes["connection"] = connection
         command.upgrade(config, "0028")
-        command.check(config)
     with Session(database_engine) as session, session.begin():
         existing = session.scalar(select(TelegramJob).where(TelegramJob.event_key == "fixture-existing-receipt"))
         assert (existing.kind, existing.state, existing.payload) == (
@@ -129,6 +128,12 @@ def test_0028_preserves_existing_jobs_and_accepts_staff_runs(database_engine):
             TelegramJob(event_key=f"fixture-{kind}", kind=kind, payload={})
             for kind in ("staff_policy", "staff_analytics", "jenin_sync")
         ])
+    with database_engine.connect() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+        command.check(config)
+        assert connection.scalar(text("SELECT count(*) FROM worker_check_ins")) == 0
+        assert connection.scalar(text("SELECT count(*) FROM telegram_jobs")) == 4
 
 
 def test_upgrade_from_0005_keeps_reports_drafts_jobs_and_approval_history(database_engine):

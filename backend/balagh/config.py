@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     municipal_ai_settings_enabled: bool = False
     knowledge_base_enabled: bool = False
     staff_agent_jobs_enabled: bool = False
+    worker_health_enabled: bool = False
     jenin_rag_enabled: bool = False
     jenin_municipality_id: str = Field(default="jenin", min_length=1, max_length=32, pattern=r"^[a-z][a-z0-9_-]*$")
     jenin_corpus_root: Path = Path("knowledge_base/jenin")

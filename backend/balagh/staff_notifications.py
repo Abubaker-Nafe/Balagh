@@ -21,6 +21,7 @@ from balagh.staff import (
     templates,
     verify_csrf,
 )
+from balagh.worker_health import queue_health
 
 router = APIRouter(prefix="/staff/notifications")
 
@@ -104,6 +105,11 @@ def notification_queue(
     history = {}
     for attempt in attempts:
         history.setdefault(attempt.job_id, []).append(attempt)
+    health = None
+    if request.app.state.worker_health_enabled:
+        health = queue_health(
+            session, reviewer.municipality_id, knowledge_enabled=request.app.state.knowledge_base_enabled,
+        )
     return templates.TemplateResponse(
         request,
         "notifications.html",
@@ -116,6 +122,7 @@ def notification_queue(
             "acceptance_rate": f"{sent / completed:.1%}" if completed else None,
             "view": view,
             "report_id": report_id,
+            "queue_health": health,
         },
     )
 

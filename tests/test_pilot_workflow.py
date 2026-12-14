@@ -21,6 +21,7 @@ from balagh.models import (
     ReportRelationship,
     ResolutionPhoto,
     StaffUser,
+    TelegramDeliveryAttempt,
     TelegramJob,
 )
 from balagh.report_workflow import (
@@ -1591,6 +1592,17 @@ def test_resolution_evidence_verification_and_corrective_reopen(client, chat, se
         assert not any(
             "Internal fixture detail" in notice.payload["text"] for notice in notices
         )
+        closure = session.scalars(select(ReportEvent).where(
+            ReportEvent.report_id == report.id, ReportEvent.closure_type == "verified",
+        )).one()
+        notice = next(job for job in notices if job.event_key == f"status:{closure.id}")
+    sender = FakeTelegram()
+    while deliver_next(sessions, sender):
+        pass
+    assert notice.payload["chat_id"] == CHAT_ID
+    assert sender.deliveries.count(notice.payload) == 1
+    with sessions() as session:
+        assert session.get_one(TelegramDeliveryAttempt, (notice.id, 1)).outcome == "sent"
     assert (
         workflow(
             client, report, "reopen_closed", reason="Correction requested"

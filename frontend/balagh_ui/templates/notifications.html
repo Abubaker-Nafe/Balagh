@@ -20,6 +20,30 @@
   </div>
 </dl>
 <p class="field-caption">The rate uses the current outcomes of completed report notifications with a delivery attempt in the past 7 days.</p>
+{% if queue_health %}
+<dl class="report-overview panel" aria-label="Worker and municipal queue health">
+  <div>
+    <dt>Last worker check-in</dt>
+    {% if queue_health.check_in_overdue %}
+    <dd><span class="status-chip status-failed">Worker check-in overdue</span></dd>
+    {% else %}
+    <dd><span class="status-chip status-sent">Worker responding</span></dd>
+    {% endif %}
+    <dd class="field-caption">
+      {{ queue_health.last_check_in.strftime("%d %b %Y, %H:%M:%S %Z") if queue_health.last_check_in else "No check-in recorded" }}
+    </dd>
+  </div>
+  <div>
+    <dt>Oldest overdue municipal job</dt>
+    {% if queue_health.oldest_overdue_seconds is none %}
+    <dd>No overdue jobs</dd>
+    {% else %}
+    {% set seconds = queue_health.oldest_overdue_seconds %}
+    <dd>{{ (seconds // 3600) ~ "h " if seconds >= 3600 else "" }}{{ (seconds // 60 % 60) ~ "m " if seconds >= 60 else "" }}{{ seconds % 60 }}s</dd>
+    {% endif %}
+  </div>
+</dl>
+{% endif %}
 {% set report_filter = '&report_id=' ~ report_id if report_id else '' %}
 <nav class="category-filter" aria-label="Notification filters">
   <a href="/staff/notifications?view=all{{ report_filter }}"{% if view == 'all' %} aria-current="page"{% endif %}>All deliveries</a>

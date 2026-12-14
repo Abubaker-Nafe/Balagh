@@ -492,6 +492,13 @@ class TelegramJob(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class WorkerCheckIn(Base):
+    __tablename__ = "worker_check_ins"
+
+    name: Mapped[str] = mapped_column(String(32), primary_key=True)
+    checked_in_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class TelegramDeliveryAttempt(Base):
     __tablename__ = "telegram_delivery_attempts"
     __table_args__ = (

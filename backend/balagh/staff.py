@@ -69,21 +69,29 @@ def get_session(request: Request):
 DatabaseSession = Annotated[Session, Depends(get_session)]
 
 
-def stored_staff_session(request: Request, session: Session) -> StaffSession | None:
+def staff_token_hash(request: Request) -> str | None:
     token = request.session.get("staff_token")
-    if not isinstance(token, str):
-        return None
-    return session.get(StaffSession, sha256(token.encode()).hexdigest())
+    return sha256(token.encode()).hexdigest() if isinstance(token, str) else None
 
 
 def revoke_current_session(request: Request, session: Session, now: datetime) -> None:
-    issued = stored_staff_session(request, session)
+    token_hash = staff_token_hash(request)
+    issued = session.get(StaffSession, token_hash) if token_hash is not None else None
     if issued is not None and issued.revoked_at is None:
         issued.revoked_at = now
 
 
 def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
-    issued = stored_staff_session(request, session)
+    token_hash = staff_token_hash(request)
+    record = None
+    if token_hash is not None:
+        record = session.execute(
+            select(StaffSession, StaffUser, Department.municipality_id)
+            .outerjoin(StaffUser, StaffUser.id == StaffSession.staff_id)
+            .outerjoin(Department, Department.id == StaffUser.department_id)
+            .where(StaffSession.token_hash == token_hash)
+        ).one_or_none()
+    issued, staff, department_municipality = record if record is not None else (None, None, None)
     now = datetime.now(UTC)
     if issued is None or issued.revoked_at is not None or issued.expires_at <= now:
         links = request.app.state.website_links
@@ -93,7 +101,6 @@ def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
         ) is not None:
             raise HTTPException(status_code=403, detail="Staff access is required.")
         raise HTTPException(status_code=401, detail="Sign in to open the staff queue.")
-    staff = session.get(StaffUser, issued.staff_id)
     if staff is None:
         raise HTTPException(status_code=403, detail="Staff access is required.")
     if not staff.active:
@@ -105,8 +112,7 @@ def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
         session.commit()
         raise HTTPException(status_code=403, detail="Staff access is required.")
     if staff.role in ("employee", "head"):
-        department = session.get(Department, staff.department_id) if staff.department_id else None
-        if department is None or department.municipality_id != staff.municipality_id:
+        if department_municipality != staff.municipality_id:
             raise HTTPException(status_code=403, detail="A municipal department is required.")
     elif staff.role != "admin" and not (
         staff.role == "reviewer" and staff.municipality_id == DEMO_MUNICIPALITY

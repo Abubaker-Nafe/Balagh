@@ -8,6 +8,8 @@ The [2026-12-14 batch](PROGRESS.md#2026-12-14-report-provenance-and-workflow) ad
 
 The [approved `0028` pilot rollout](PROGRESS.md#2026-12-14-workflow-decisions-and-approved-pilot-rollout) resolves the FR-19 and FR-42 implementation choices, activates scoped Analytics and staff jobs, and verifies the live backup in isolation.
 
+The [deployment preparation run](#2026-12-14-deployment-preparation-evidence) records backup and Worker recovery, Analytics timing and candidate acceptance evidence.
+
 Reviewed 2026-12-10 in Asia/Hebron. The source is the working tree on `main` at base commit `6b1fc69`. The [original audit](../BALAGH_REQUIREMENTS_AUDIT.md) remains the baseline snapshot. The requirements below follow SRS v3.5 Chapter 4, Tables 3.1 and 5.2, Chapter 13, and the scenario text in §§15.2–15.3. The original traceability table has stale scenario cross-references, so the scenario text governs. See the [roadmap](ROADMAP.md#municipal-pilot) and [progress log](PROGRESS.md#unified-preview-parity) for phase evidence.
 
 The retired `28009` preview used separate disposable PostgreSQL at `0018`, role-selected and seeded accounts, fixture providers, synthetic reports and a seeded failed notification. The snapshot already inspected on 2026-12-09 contained a separate set of ten references. This review uses the snapshot inventory and the Batch 1–4 walkthroughs. Historical rows distinguish real observations, fixtures, and parts with no recorded browser evidence. The preview remained stopped.
@@ -173,6 +175,15 @@ The retired `28009` preview used separate disposable PostgreSQL at `0018`, role-
 | NFR-6 | Eight live date- and category-scoped API answers completed on their first worker attempt. Monotonic response p90 was 22.516 s, above the 15 s target. API request logs show variation on both submit and result polling. | Measure a representative live workload, profile where the elapsed time goes, and repeat acceptance. Use a single clock for each timing interval. |
 | NFR-18 | The approved live archive restored with matching data and 11 sequences in disposable PostgreSQL. The cutover preserved the same fingerprints through `0028`. [Recovery procedure](DATABASE_RECOVERY.md) | Approve and configure the recurring backup schedule and verify operational RPO and RTO. |
 
+## 2026-12-14 deployment preparation evidence
+
+| Requirement or acceptance area | Disposable candidate evidence | Pilot evidence and remaining check |
+| --- | --- | --- |
+| NFR-6 | Four representative Analytics questions, three runs each on 10,000 synthetic reports. End-to-end p90 improved from 6.817 s to 5.608 s. Cumulative polling p90 fell from 3.164 s to 2.170 s. [Timing breakdown](PROGRESS.md#2026-12-14-deployment-preparation) | The latest live p90 is 22.516 s against 15 s. Repeat the same questions with the scoped live role after an approved candidate rollout. |
+| NFR-15 | On the existing Admin **Notifications** page, a stopped Worker and overdue job were visible. Restart gave a new check-in and one recorded delivery attempt. Migration tests preserve `0028` data. [Worker drill](../tests/test_worker_health.py) | The approved live migration reached `0029` with zero Worker check-ins and preserved existing data. Enable `WORKER_HEALTH_ENABLED` on both processes after separate approval, then check the live view. Keep wider observability acceptance open. |
+| NFR-18 | Export and restore on exact candidate `0029` reproduced the sample report, JPEG bytes, audit constraints and delivery history in 2.891 s. A simulated 23-hour point passed. Stale and corrupted copies were rejected. [Recovery guide](DATABASE_RECOVERY.md#daily-backup-and-recovery-evidence) | The fresh pilot archive restored at `0028` with matching fingerprints and upgraded to `0029`. Supabase Free has no managed restore point per the pilot owner. Recurring off-workstation backup activation and measured operational RPO and RTO are pending. |
+| FR-7/9/11/15/19–22/26–27/32–33/36–41/58 · Release smoke | The exact API candidate passed 38 smoke and scope checks and 209 regressions. Fixtures covered Telegram webhook input, ASR and photo handling, assignment and verification, scoped media and citizen links, and Jenin citation delivery. [Release smoke](HANDOFF.md#release-smoke-on-port-8000) | Port 8000 and the existing tunnel passed read-only checks. A fresh real voice and photo report, Telegram notices, citizen attachment denial, and the corrected approved Jenin citation are pending manual verification. |
+
 ## Current SRS v3.5 requirement count
 
 The formal baseline is 64 FR IDs and 18 NFR IDs. This count supersedes the earlier status snapshot above. It counts each formal ID once. The Proposal requirements overlap these IDs where applicable and also retain their own [audit rows](../BALAGH_REQUIREMENTS_AUDIT.md). E2E and negative authorization identifiers are acceptance scenarios. The five demo phases and the pilot rows P1 through P18, with P8 split into P8A and P8B, are tracked separately.
@@ -191,7 +202,7 @@ FR-18 moved to verification and as-built approval. The application records every
 
 | Performance or operational gap | Phase and next check |
 | --- | --- |
-| NFR-6 Analytics timing | P16/P17. Profile the slow submit, worker and result intervals independently. Retest the target across a representative pilot sample. |
-| NFR-18 backups and restore operation | P17/P18. Confirm the backup operator, schedule, retention, alerts and approved storage. Run a measured operational recovery drill after the backup plan is approved. |
+| NFR-6 Analytics timing | P16/P17. Repeat the four profiled question types with the approved candidate on the pilot and compare end-to-end p90 with 15 s. |
+| NFR-18 backups and restore operation | P17/P18. Confirm the GitHub runner, R2 storage, backup owner, UTC schedule, retention and alert recipient. Run a measured off-workstation recovery drill after separate activation approval. [Proposed plan](DATABASE_RECOVERY.md#daily-backup-and-recovery-evidence) |
 
 Read the current [progress log](PROGRESS.md) for fixture, local runtime and manual evidence. The SRS also specifies a React/Vite frontend and separate named tables for notifications and agent runs. The unified app serves Jinja and uses the existing `telegram_jobs` table for the outbox and report AI jobs. The as-built contract and physical schema mapping await approval in P18.

@@ -91,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.information_wait = timedelta(hours=settings.information_wait_hours)
     app.state.knowledge_base_enabled = settings.knowledge_base_enabled or settings.jenin_rag_enabled
     app.state.staff_agent_jobs_enabled = settings.staff_agent_jobs_enabled
+    app.state.worker_health_enabled = settings.worker_health_enabled
     app.state.jenin_rag_enabled = settings.jenin_rag_enabled
     app.state.jenin_policy_municipality = settings.jenin_municipality_id if settings.jenin_rag_enabled else None
     app.state.municipal_ai_settings_enabled = settings.municipal_ai_settings_enabled

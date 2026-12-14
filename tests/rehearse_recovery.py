@@ -94,6 +94,7 @@ MIGRATE = """
 import sys
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from balagh.db import open_database
 
 revision = sys.argv[1]
@@ -104,7 +105,7 @@ try:
         config = Config('/app/alembic.ini')
         config.attributes['connection'] = connection
         command.upgrade(config, revision)
-        if revision == '0028':
+        if revision in ('head', ScriptDirectory.from_config(config).get_current_head()):
             command.check(config)
 finally:
     engine.dispose()
@@ -210,7 +211,7 @@ def main():
     print(f"Dump {dump_seconds:.3f}s, restore {restore_seconds:.3f}s, verified recovery {recovery_seconds:.3f}s")
     print(f"Matched {tables} private application tables and their sequences. Corruption and unsafe writes rejected.")
     print("The saved receipt survived. The synthetic job written after the recovery point stayed outside the restore.")
-    print("Preserved data on 0028, accepted three new job kinds, and passed alembic check.")
+    print("Preserved data on 0028 and accepted three new job kinds.")
 
 
 if __name__ == "__main__":
