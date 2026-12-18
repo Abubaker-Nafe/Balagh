@@ -345,6 +345,8 @@ def deliver_next(
             if prepare_jenin:
                 payload = jenin_answers.reply(
                     sessions, claim, use_municipal_settings=municipal_ai_settings_enabled,
+                    knowledge_embeddings=knowledge_embeddings,
+                    public_base_url=website_links.origin if website_links else "",
                 )
             message_id = sender.send_message(payload)
         elif (

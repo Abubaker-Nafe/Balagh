@@ -2,6 +2,11 @@
 {% block title %}Knowledge Base · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading"><h1>Knowledge Base</h1></header>
+<p class="field-caption">Municipality: {{ municipality_name }}.
+  {% if serves_telegram_qa %}Active, approved public documents here are available to Telegram municipal Q&amp;A.
+  {% else %}Telegram municipal Q&amp;A uses {{ qa_municipality_name }}. These documents belong to {{ municipality_name }}.
+  {% endif %}
+</p>
 {% include "staff_agent_status.html" %}
 <div class="category-grid">
   <section class="panel detail-panel">

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from datetime import date
 from math import hypot, isclose
+from typing import Literal
 
 from sqlalchemy import and_, false, func, literal_column, or_, select, text
 from sqlalchemy.orm import Session
@@ -35,9 +36,10 @@ class JeninSource:
     breadcrumb: list[str]
     text: str
     source: str
-    url: str
-    checked_on: date
+    url: str | None
+    checked_on: date | None
     valid_until: date | None
+    source_kind: Literal["reviewed_corpus", "admin_upload"] = "reviewed_corpus"
 
 
 def eligible_sources(municipality: str, today: date, *, reviewer: StaffUser | None = None):

@@ -1,0 +1,59 @@
+name: Balagh protected database backup
+
+# Copy this template into .github/workflows/backup.yml of the approved private
+# backup repository. The owner enables the job only after live activation approval.
+on:
+  schedule:
+    - cron: '17 2,14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: balagh-protected-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    if: ${{ vars.BALAGH_BACKUP_ENABLED == 'true' && github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: backend
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Prepare backup tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y age
+          docker pull postgres:17
+          python -m pip install -r ops/requirements-backup.txt
+      - name: Export and verify the encrypted recovery point off-PC
+        env:
+          PGHOST: ${{ secrets.BALAGH_BACKUP_PGHOST }}
+          PGPORT: '5432'
+          PGUSER: ${{ secrets.BALAGH_BACKUP_PGUSER }}
+          PGDATABASE: ${{ secrets.BALAGH_BACKUP_PGDATABASE }}
+          PGPASSWORD: ${{ secrets.BALAGH_BACKUP_PGPASSWORD }}
+          PGSSLMODE: require
+          BALAGH_BACKUP_R2_ENDPOINT: ${{ secrets.BALAGH_BACKUP_R2_ENDPOINT }}
+          BALAGH_BACKUP_R2_BUCKET: ${{ secrets.BALAGH_BACKUP_R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.BALAGH_BACKUP_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.BALAGH_BACKUP_AWS_SECRET_ACCESS_KEY }}
+          BALAGH_BACKUP_AGE_RECIPIENT: ${{ secrets.BALAGH_BACKUP_AGE_RECIPIENT }}
+          BALAGH_BACKUP_HEALTHCHECK_URL: ${{ secrets.BALAGH_BACKUP_HEALTHCHECK_URL }}
+        run: python -B ops/backup_remote.py run --pg-image postgres:17
+      - name: Signal runner or preparation failure
+        if: ${{ failure() }}
+        env:
+          BALAGH_BACKUP_HEALTHCHECK_URL: ${{ secrets.BALAGH_BACKUP_HEALTHCHECK_URL }}
+        run: |
+          if [ -n "$BALAGH_BACKUP_HEALTHCHECK_URL" ]; then
+            curl --silent --fail --max-time 10 --retry 2 \
+              "${BALAGH_BACKUP_HEALTHCHECK_URL%/}/fail" >/dev/null 2>&1 || true
+          fi

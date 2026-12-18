@@ -34,7 +34,15 @@ from balagh.models import (
 from balagh.provider_usage import GroqUsage
 from balagh.telegram import TelegramError
 from balagh.triage.embeddings import EmbeddingUnavailable
+from balagh.website_links import WebsiteLinks
 from balagh.worker import claim_next, configure_jenin, deliver_next
+from test_knowledge import (
+    FixtureKnowledgeEmbeddings,
+    change,
+    finish_indexing,
+    txt,
+    upload,
+)
 from test_staff import csrf, seed_staff, sign_in
 from test_worker import FakeTelegram
 
@@ -273,6 +281,112 @@ def test_staff_search_opens_reviewed_jenin_sources_and_enforces_scope(client, se
         staff.role, staff.municipality_id, staff.department_id = "admin", "demo", None
     assert client.get(public_url).status_code == 404
     assert public_url not in search_for("المكتب").text
+
+
+def test_telegram_answers_from_approved_uploads_and_scoped_corpus(client, chat, sessions, corpus, settings):
+    seed_staff(sessions, role="admin", municipality="jenin")
+    sign_in(client)
+    assert "Active, approved public documents here are available" in client.get("/staff/knowledge").text
+    public = upload(client, title="Cedar service hours", file=txt("The Cedar office opens at nine."))
+    private = upload(client, title="Internal fixture", access="internal", file=txt("The Orchid desk has a purple pass."))
+    draft = upload(client, title="Inactive fixture", file=txt("The Amber counter uses a silver stamp."))
+    provider = FixtureKnowledgeEmbeddings()
+    finish_indexing(sessions, provider)
+    assert change(client, public, "activate", confirmed=True).status_code == 303
+    assert change(client, private, "activate").status_code == 303
+
+    with sessions.begin() as session:
+        staff = session.scalars(select(StaffUser)).one()
+        staff_id = staff.id
+        staff.municipality_id = "demo"
+    assert "Telegram municipal Q&amp;A uses" in client.get("/staff/knowledge").text
+    foreign = upload(client, title="Other municipality fixture", file=txt("The Birch office serves green permits."))
+    finish_indexing(sessions, provider)
+    assert change(client, foreign, "activate", confirmed=True).status_code == 303
+    with sessions.begin() as session:
+        session.get_one(StaffUser, staff_id).municipality_id = "jenin"
+
+    reviewed = add_document(corpus, "01_public.md", *QUESTIONS[0])
+    write_reviews(corpus, reviewed)
+    e5 = FixtureE5()
+    sync(sessions, corpus, e5)
+    activate(client, sessions, reviewed.name)
+
+    calls = []
+
+    def groq(request):
+        question = json.loads(json.loads(request.content)["messages"][1]["content"])
+        calls.append(question["question"])
+        snippets = [(source, i, excerpt) for source in question["sources"]
+                    for i, excerpt in enumerate(source["excerpts"])]
+        assert all(not any(secret in excerpt for secret in ("Orchid", "Amber", "Birch"))
+                   for _, _, excerpt in snippets)
+        wanted = {"When does the Cedar office open?": "The Cedar office opens at nine.",
+                  "Cedar office new hours": "The Cedar office opens at eleven.",
+                  QUESTIONS[0][0]: QUESTIONS[0][1]}.get(question["question"])
+        match = next(((source, i) for source, i, excerpt in snippets if excerpt == wanted), None)
+        if wanted is not None:
+            assert match, "Expected evidence was omitted from the model's scoped context"
+        if match:
+            source, i = match
+            selection = {"status": "answered", "citations": [{"chunk_id": source["chunk_id"], "excerpt": i}]}
+            assert source["source_kind"] == ("reviewed_corpus" if wanted == QUESTIONS[0][1] else "admin_upload")
+        else:
+            selection = {"status": "abstained", "citations": []}
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "stop", "message": {"content": json.dumps(selection)},
+        }]})
+
+    links = WebsiteLinks("https://balagh.example.test", b"fixture-key", timedelta(minutes=5))
+    sender = FakeTelegram()
+
+    def run(question, receiver=sender):
+        assert chat.post(chat.message(text=f"/ask {question}")).status_code == 200
+        assert deliver_next(sessions, receiver, jenin_answers=worker, knowledge_embeddings=provider, website_links=links)
+
+    with httpx.Client(transport=httpx.MockTransport(groq)) as http:
+        worker = JeninAnswers("jenin", e5, GroqClient("fixture-token", http), corpus / "config" / "00_system_prompt.md")
+        run("When does the Cedar office open?")
+        message = sender.deliveries[-1]["text"]
+        with sessions() as session:
+            chunk_ids = dict(session.execute(select(KnowledgeVersion.document_id, KnowledgeChunk.id).join(
+                KnowledgeChunk, KnowledgeChunk.version_id == KnowledgeVersion.id,
+            ).where(KnowledgeVersion.status.in_(("active", "ready")))).all())
+        public_chunk = chunk_ids[int(public.rsplit("/", 1)[1])]
+        assert "The Cedar office opens at nine." in message and "Cedar service hours · v1" in message
+        assert f"{links.origin}/knowledge/sources/{public_chunk}" in message
+        assert client.get(f"/knowledge/sources/{public_chunk}").status_code == 200
+        for forbidden in (private, draft, foreign):
+            assert client.get(f"/knowledge/sources/{chunk_ids[int(forbidden.rsplit('/', 1)[1])]}").status_code == 404
+
+        for question in ("Orchid desk purple pass", "Amber counter silver stamp", "Birch green permits", "Lunar cactus gardening"):
+            run(question)
+            assert sender.deliveries[-1]["text"] == NO_PUBLIC_SOURCE
+        run(QUESTIONS[0][0])
+        assert QUESTIONS[0][1] in sender.deliveries[-1]["text"] and SITE in sender.deliveries[-1]["text"]
+
+        assert client.post(f"{public}/versions", data={
+            "csrf_token": csrf(client.get(public)), "access_scope": "public", "department_id": 0,
+        }, files={"file": txt("The Cedar office opens at eleven.")}, follow_redirects=False).status_code == 303
+        finish_indexing(sessions, provider)
+        assert change(client, public, "activate", active=1, version=2, confirmed=True).status_code == 303
+        assert client.get(f"/knowledge/sources/{public_chunk}").status_code == 404
+
+        class FailedDelivery(FakeTelegram):
+            def send_message(self, payload):
+                assert "The Cedar office opens at eleven." in payload["text"] and "v2" in payload["text"]
+                raise TelegramError("Fixture send failed")
+
+        run("Cedar office new hours", FailedDelivery())
+        with sessions.begin() as session:
+            job = session.scalar(select(TelegramJob).where(TelegramJob.state == "pending"))
+            assert job.payload[LOOKUP_FIELD]["upload_vector_lookup"] == "used"
+            assert job.payload[ANSWER_FIELD]["selection"]["status"] == "answered"
+            job.run_at = datetime.now(UTC) - timedelta(seconds=1)
+        assert change(client, public, "deactivate", active=2, version=2).status_code == 303
+        prior_calls = len(calls)
+        assert deliver_next(sessions, sender, jenin_answers=worker, knowledge_embeddings=provider, website_links=links)
+        assert sender.deliveries[-1]["text"] == NO_PUBLIC_SOURCE and len(calls) == prior_calls
 
 
 def test_configured_corpus_sync_resumes_and_preserves_the_active_version(

@@ -8,7 +8,12 @@ from sqlalchemy.orm import Session
 from balagh.jenin_embeddings import E5_VERSION
 from balagh.knowledge_database import KNOWLEDGE_SEARCH_PATH
 from balagh.knowledge_ingestion import MODEL_VERSION, embed_texts, search_text
-from balagh.knowledge_models import KnowledgeChunk, KnowledgeDocument, KnowledgeVersion
+from balagh.knowledge_models import (
+    CorpusDocument,
+    KnowledgeChunk,
+    KnowledgeDocument,
+    KnowledgeVersion,
+)
 from balagh.models import DEMO_MUNICIPALITY, StaffUser
 from balagh.permissions import staff_can
 from balagh.triage.embeddings import EmbeddingProvider, EmbeddingUnavailable
@@ -46,8 +51,8 @@ class RetrievalResult:
     vector_lookup: VectorLookup
 
 
-def source_rows(reviewer: StaffUser | None):
-    municipal_id = reviewer.municipality_id if reviewer else DEMO_MUNICIPALITY
+def source_rows(reviewer: StaffUser | None, *, municipality: str = DEMO_MUNICIPALITY):
+    municipal_id = reviewer.municipality_id if reviewer else municipality
     access = KnowledgeVersion.access_scope == "public"
     if reviewer and staff_can(reviewer, "search_knowledge"):
         internal = KnowledgeVersion.access_scope == "internal"
@@ -76,6 +81,11 @@ def source_rows(reviewer: StaffUser | None):
         .where(
             KnowledgeChunk.municipality_id == municipal_id,
             KnowledgeChunk.embedding_model != E5_VERSION,
+            KnowledgeVersion.embedding_model != E5_VERSION,
+            ~select(CorpusDocument.document_id).where(
+                CorpusDocument.document_id == KnowledgeDocument.id,
+                CorpusDocument.municipality_id == KnowledgeDocument.municipality_id,
+            ).exists(),
             KnowledgeVersion.status == "active",
             KnowledgeDocument.deleted_at.is_(None),
             access,
@@ -83,17 +93,27 @@ def source_rows(reviewer: StaffUser | None):
     )
 
 
-def get_source(session: Session, chunk_id: int, reviewer: StaffUser | None = None) -> KnowledgeSource | None:
-    row = session.execute(source_rows(reviewer).where(KnowledgeChunk.id == chunk_id)).one_or_none()
+def get_source(
+    session: Session, chunk_id: int, reviewer: StaffUser | None = None, *,
+    municipality: str = DEMO_MUNICIPALITY,
+) -> KnowledgeSource | None:
+    row = session.execute(source_rows(reviewer, municipality=municipality).where(
+        KnowledgeChunk.id == chunk_id,
+    )).one_or_none()
     return KnowledgeSource(*row) if row else None
 
 
-def get_sources(session: Session, chunk_ids: list[int], reviewer: StaffUser) -> list[KnowledgeSource]:
+def get_sources(
+    session: Session, chunk_ids: list[int], reviewer: StaffUser | None = None, *,
+    municipality: str = DEMO_MUNICIPALITY,
+) -> list[KnowledgeSource]:
     if not chunk_ids:
         return []
     sources = {
         row[0]: KnowledgeSource(*row)
-        for row in session.execute(source_rows(reviewer).where(KnowledgeChunk.id.in_(chunk_ids)))
+        for row in session.execute(source_rows(reviewer, municipality=municipality).where(
+            KnowledgeChunk.id.in_(chunk_ids),
+        ))
     }
     return [sources[chunk_id] for chunk_id in chunk_ids if chunk_id in sources]
 
@@ -107,20 +127,20 @@ def terms_for(text: str) -> list[str]:
 
 def retrieve(
     session: Session, question: str, provider: EmbeddingProvider | None,
-    reviewer: StaffUser | None = None,
+    reviewer: StaffUser | None = None, *, municipality: str = DEMO_MUNICIPALITY,
 ) -> list[KnowledgeSource]:
-    return retrieve_with_outcome(session, question, provider, reviewer).sources
+    return retrieve_with_outcome(session, question, provider, reviewer, municipality=municipality).sources
 
 
 def retrieve_with_outcome(
     session: Session, question: str, provider: EmbeddingProvider | None,
-    reviewer: StaffUser | None = None,
+    reviewer: StaffUser | None = None, *, municipality: str = DEMO_MUNICIPALITY,
 ) -> RetrievalResult:
     terms = terms_for(question)[:24]
     if not terms:
         return RetrievalResult([], "no_terms")
     session.execute(KNOWLEDGE_SEARCH_PATH)
-    scoped = source_rows(reviewer)
+    scoped = source_rows(reviewer, municipality=municipality)
     tsquery = func.to_tsquery(literal_column("'simple'::regconfig"), " | ".join(terms))
     trigram_query = literal(" ".join(terms))
     exact = KnowledgeChunk.search_vector.bool_op("@@")(tsquery)

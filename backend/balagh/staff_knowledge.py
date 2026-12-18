@@ -23,7 +23,14 @@ from balagh.knowledge_retrieval import (
     cited_excerpt,
     get_source,
 )
-from balagh.models import Department, MunicipalAudit, StaffUser, TelegramJob
+from balagh.models import (
+    DEMO_MUNICIPALITY,
+    Department,
+    MunicipalAudit,
+    Municipality,
+    StaffUser,
+    TelegramJob,
+)
 from balagh.municipal_ai import municipal_ai_features
 from balagh.staff import (
     DatabaseSession,
@@ -179,7 +186,8 @@ def staff_source(request: Request, session: DatabaseSession, reviewer: PageRevie
 @public_router.get("/sources/{chunk_id:int}")
 def public_source(request: Request, session: DatabaseSession, chunk_id: int):
     require_knowledge(request)
-    source = get_source(session, chunk_id)
+    municipality = request.app.state.jenin_policy_municipality or DEMO_MUNICIPALITY
+    source = get_source(session, chunk_id, municipality=municipality)
     if source is None:
         raise HTTPException(status_code=404, detail="Source not found.")
     return templates.TemplateResponse(request, "knowledge_public_source.html", {"source": source})
@@ -207,9 +215,15 @@ def document_list(request: Request, session: DatabaseSession, reviewer: PageRevi
             TelegramJob.kind == JENIN_SYNC,
             TelegramJob.payload["scope"]["municipality_id"].astext == reviewer.municipality_id,
         ).order_by(TelegramJob.id.desc()).limit(1))
+    qa_municipality = request.app.state.jenin_policy_municipality or DEMO_MUNICIPALITY
+    municipality_name = session.get_one(Municipality, reviewer.municipality_id).name
+    qa_municipality_row = session.get(Municipality, qa_municipality)
+    qa_municipality_name = qa_municipality_row.name if qa_municipality_row else qa_municipality
     return templates.TemplateResponse(
         request, "knowledge_documents.html", {
             "reviewer": reviewer, "documents": documents, "departments": departments, "job": job,
+            "municipality_name": municipality_name, "qa_municipality_name": qa_municipality_name,
+            "serves_telegram_qa": reviewer.municipality_id == qa_municipality,
         },
     )
 

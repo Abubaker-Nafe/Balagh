@@ -104,10 +104,11 @@ def public_answer_payload(
 ) -> dict:
     payload = claim.payload
     question = payload["knowledge_question"]
+    municipality = payload.get("knowledge_municipality", DEMO_MUNICIPALITY)
     result = saved_public_result(payload) if enabled else None
     if enabled and result is None:
         started_at = datetime.now(UTC)
-        retrieval = retrieve_with_outcome(session, question, provider)
+        retrieval = retrieve_with_outcome(session, question, provider, municipality=municipality)
         selected = cited_excerpt(question, retrieval.sources)
         result = PublicPolicyResult(
             outcome="answered" if selected else "abstained",
@@ -126,7 +127,7 @@ def public_answer_payload(
             job.payload = {**job.payload, ANSWER_RESULT: serialized}
 
     source = (
-        get_source(session, result.source_chunk_id)
+        get_source(session, result.source_chunk_id, municipality=municipality)
         if result is not None and result.outcome == "answered" and result.source_chunk_id is not None
         else None
     )

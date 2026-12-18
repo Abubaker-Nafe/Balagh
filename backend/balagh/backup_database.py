@@ -70,14 +70,10 @@ def export_backup(directory: Path, *, client_prefix: tuple[str, ...] = ()) -> Pa
         return destination
 
 
-def current_backup(directory: Path, *, now: datetime | None = None) -> Path:
-    # A failed or interrupted export leaves no published restore point.
-    latest = max((path for path in directory.glob("balagh-*") if path.is_dir()), default=None)
-    if latest is None:
-        raise BackupError("No completed Balagh backup exists.")
-    archive = latest / ARCHIVE
+def verify_backup(backup: Path, *, now: datetime | None = None, require_fresh: bool = True) -> Path:
+    archive = backup / ARCHIVE
     try:
-        record = json.loads((latest / MANIFEST).read_text(encoding="utf-8"))
+        record = json.loads((backup / MANIFEST).read_text(encoding="utf-8"))
         restore_point = datetime.fromisoformat(record["restore_point_utc"])
         finished = datetime.fromisoformat(record["completed_utc"])
         now = now or datetime.now(UTC)
@@ -88,9 +84,22 @@ def current_backup(directory: Path, *, now: datetime | None = None) -> Path:
             raise BackupError("The latest Balagh backup failed its integrity check.")
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise BackupError("The latest Balagh backup has unreadable or invalid metadata.") from exc
-    if age > MAX_AGE:
+    if require_fresh and age > MAX_AGE:
         raise BackupError("The latest Balagh restore point is older than 24 hours.")
-    return latest
+    return backup
+
+
+def current_backup(directory: Path, *, now: datetime | None = None) -> Path:
+    # A failed or interrupted export leaves no published restore point.
+    latest = max((path for path in directory.glob("balagh-*") if path.is_dir()), default=None)
+    if latest is None:
+        raise BackupError("No completed Balagh backup exists.")
+    return verify_backup(latest, now=now)
+
+
+def require_explicit_target() -> None:
+    if not os.environ.get("PGSERVICE") and not all(os.environ.get(key) for key in ("PGHOST", "PGUSER", "PGDATABASE")):
+        raise BackupError("Configure an explicit PostgreSQL target with PGSERVICE or PGHOST, PGUSER, and PGDATABASE.")
 
 
 def main() -> None:
@@ -100,8 +109,7 @@ def main() -> None:
     options = parser.parse_args()
     try:
         if options.action == "export":
-            if not os.environ.get("PGSERVICE") and not all(os.environ.get(key) for key in ("PGHOST", "PGUSER", "PGDATABASE")):
-                raise BackupError("Configure an explicit PostgreSQL target with PGSERVICE or PGHOST, PGUSER, and PGDATABASE.")
+            require_explicit_target()
             result = export_backup(options.directory)
         else:
             result = current_backup(options.directory)

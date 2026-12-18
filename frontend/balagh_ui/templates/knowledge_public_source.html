@@ -4,7 +4,7 @@
 <header class="page-heading"><h1 dir="auto">{{ source.title }}</h1></header>
 <section class="panel detail-panel">
   <h2 dir="auto">{{ source.section }}</h2>
-  <p>الإصدار {{ source.version }}</p>
+  <p>الإصدار {{ source.version }}{% if source.page is not none %} · الصفحة {{ source.page }}{% endif %}</p>
   <p class="description" dir="auto">{{ source.content }}</p>
 </section>
 {% endblock %}

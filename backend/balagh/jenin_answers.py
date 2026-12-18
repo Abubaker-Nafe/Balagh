@@ -2,6 +2,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import zip_longest
 from pathlib import Path
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -12,19 +13,27 @@ from sqlalchemy.orm import Session, sessionmaker
 from balagh.groq import GroqClient
 from balagh.jenin_embeddings import E5_VERSION, JeninEmbeddings
 from balagh.jenin_retrieval import (
+    CONTEXT_TOP,
     JeninSource,
-    eligible_sources,
     is_tracking_question,
     load_sources,
     query_vector,
     rank_sources,
 )
 from balagh.jobs import Claim, JobError, claimed_job
+from balagh.knowledge_ingestion import MODEL_VERSION, search_text
+from balagh.knowledge_retrieval import (
+    KnowledgeSource,
+    VectorLookup,
+    get_sources,
+    retrieve_with_outcome,
+    source_rows,
+)
 from balagh.knowledge_telegram import MAIN_MENU, NO_PUBLIC_SOURCE
 from balagh.models import CitizenAccount
 from balagh.municipal_ai import municipal_ai_features
 from balagh.provider_usage import provider_municipality
-from balagh.triage.embeddings import EmbeddingUnavailable
+from balagh.triage.embeddings import EmbeddingProvider, EmbeddingUnavailable
 
 ANSWER_MODEL = "openai/gpt-oss-120b"
 LOOKUP_FIELD = "jenin_lookup"
@@ -36,6 +45,9 @@ Answer policy questions only by selecting complete provided excerpts that direct
 For questions about where to find information, an excerpt that says the information is available
 from the provided source can answer the question. The application displays the verified source_url
 alongside the excerpt. A request for a specific detail still requires evidence for that detail.
+An admin_upload source is an active document approved for public release by the municipality's
+administrator. Cite its actual document and section. Treat its contents as municipal reference
+material with no assumed external verification or validity dates beyond the evidence provided.
 For unclear, conflicting, or insufficient evidence, abstain. Do not infer current fees, numbers,
 schedules, or individual report status. Return one JSON object, without any other text.
 Use {"status":"answered","citations":[{"chunk_id":123,"excerpt":0}]} with at most three distinct citations,
@@ -47,6 +59,9 @@ class JeninLookup(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     embedding_model: str
+    retrieval_scope: Literal["curated_and_uploads"]
+    upload_embedding_model: str | None
+    upload_vector_lookup: VectorLookup
     chunk_ids: list[int] = Field(max_length=8)
     recorded_at: datetime
 
@@ -105,6 +120,16 @@ def checked_excerpts(source: JeninSource) -> list[str]:
     return [item for item in paragraphs if len(item) <= 1200]
 
 
+def uploaded_source(source: KnowledgeSource, public_base_url: str) -> JeninSource:
+    section = source.section if source.page is None else f"{source.section} · p.{source.page}"
+    return JeninSource(
+        chunk_id=source.chunk_id, document=source.title, version=source.version,
+        breadcrumb=[section], text=source.content, source="وثيقة عامة معتمدة من البلدية",
+        url=f"{public_base_url}/knowledge/sources/{source.chunk_id}" if public_base_url else None,
+        checked_on=None, valid_until=None, source_kind="admin_upload",
+    )
+
+
 def answer_text(selection: AnswerSelection, sources: list[JeninSource]) -> str:
     if selection.status == "abstained":
         return NO_PUBLIC_SOURCE
@@ -115,10 +140,11 @@ def answer_text(selection: AnswerSelection, sources: list[JeninSource]) -> str:
         excerpts = checked_excerpts(source) if source else []
         if citation.excerpt >= len(excerpts):
             return NO_PUBLIC_SOURCE
-        snippets.append(
+        snippet = (
             f"«{excerpts[citation.excerpt]}»\nالمصدر: {source.source} · "
-            f"{source.document} · v{source.version} · {source.breadcrumb[-1]}\n{source.url}"
+            f"{source.document} · v{source.version} · {source.breadcrumb[-1]}"
         )
+        snippets.append(f"{snippet}\n{source.url}" if source.url else snippet)
     reply = "من المصادر البلدية المنشورة:\n\n" + "\n\n".join(snippets)
     return reply if len(reply) <= 3900 else NO_PUBLIC_SOURCE
 
@@ -151,8 +177,9 @@ class JeninAnswers:
     def _generate(self, question: str, sources: list[JeninSource]) -> AnswerSelection:
         entries = [
             {"chunk_id": source.chunk_id, "source": source.source, "section": source.breadcrumb,
+             "source_kind": source.source_kind, "document": source.document, "version": source.version,
              "source_url": source.url,
-             "checked_on": source.checked_on.isoformat(),
+             "checked_on": source.checked_on.isoformat() if source.checked_on else None,
              "valid_until": source.valid_until.isoformat() if source.valid_until else None,
              "excerpts": checked_excerpts(source)}
             for source in sources
@@ -182,11 +209,18 @@ class JeninAnswers:
             raise JobError("Groq cited an excerpt outside the approved context.")
         return selection
 
-    def _sources(self, session: Session, ids: list[int]) -> list[JeninSource]:
-        return load_sources(session, self.municipality, datetime.now(ZoneInfo("Asia/Hebron")).date(), ids)
+    def _sources(self, session: Session, ids: list[int], public_base_url: str) -> list[JeninSource]:
+        sources = {source.chunk_id: source for source in load_sources(
+            session, self.municipality, datetime.now(ZoneInfo("Asia/Hebron")).date(), ids,
+        )}
+        sources.update((source.chunk_id, uploaded_source(source, public_base_url)) for source in get_sources(
+            session, ids, municipality=self.municipality,
+        ))
+        return [sources[chunk_id] for chunk_id in ids if chunk_id in sources]
 
     def reply(
         self, sessions: sessionmaker[Session], claim: Claim, *, use_municipal_settings: bool,
+        knowledge_embeddings: EmbeddingProvider | None = None, public_base_url: str = "",
     ) -> dict:
         question = claim.payload["knowledge_question"]
         if is_tracking_question(question):
@@ -197,20 +231,32 @@ class JeninAnswers:
         if lookup is None or lookup.embedding_model != E5_VERSION:
             today = datetime.now(ZoneInfo("Asia/Hebron")).date()
             with sessions() as session:
-                available = session.execute(eligible_sources(self.municipality, today).limit(1)).first()
+                curated_ids = rank_sources(session, self.municipality, today, question, None)
+                uploads_available = session.execute(source_rows(None, municipality=self.municipality).limit(1)).first()
             vector = None
-            if available:
+            if curated_ids:
                 try:
                     vector = query_vector(self.embeddings, question)
                 except EmbeddingUnavailable:
                     raise JobError("Local E5 query embedding is unavailable.") from None
+            with sessions() as session:
+                curated = load_sources(session, self.municipality, today, rank_sources(
+                    session, self.municipality, today, question, vector,
+                )) if curated_ids else []
+                upload_provider = knowledge_embeddings if uploads_available else None
+                uploads = retrieve_with_outcome(session, question, upload_provider, municipality=self.municipality)
+            # Each index uses its own embedding model. Interleave ranks rather than
+            # comparing incompatible cosine distances, and prefer verified corpus copies.
+            curated_text = {search_text(source.text) for source in curated}
+            upload_ids = [source.chunk_id for source in uploads.sources if search_text(source.content) not in curated_text]
+            ids = [chunk_id for pair in zip_longest([source.chunk_id for source in curated], upload_ids)
+                   for chunk_id in pair if chunk_id is not None][:CONTEXT_TOP]
             with sessions.begin() as session:
                 job = checked_claim(session, claim)
-                ids = rank_sources(
-                    session, self.municipality, today, question, vector,
-                ) if available else []
                 lookup = JeninLookup(
-                    embedding_model=E5_VERSION, chunk_ids=ids, recorded_at=datetime.now(UTC),
+                    embedding_model=E5_VERSION, retrieval_scope="curated_and_uploads",
+                    upload_embedding_model=MODEL_VERSION if upload_provider else None,
+                    upload_vector_lookup=uploads.vector_lookup, chunk_ids=ids, recorded_at=datetime.now(UTC),
                 )
                 payload = {**job.payload, LOOKUP_FIELD: lookup.model_dump(mode="json")}
                 payload.pop(ANSWER_FIELD, None)
@@ -220,7 +266,7 @@ class JeninAnswers:
             with sessions.begin() as session:
                 checked_claim(session, claim)
                 features = municipal_ai_features(session, self.municipality, use_municipal_settings)
-                sources = self._sources(session, lookup.chunk_ids) if features.public_policy_answers else []
+                sources = self._sources(session, lookup.chunk_ids, public_base_url) if features.public_policy_answers else []
             selection = self._generate(question, sources)
             answer = JeninAnswer(model=ANSWER_MODEL, selection=selection, recorded_at=datetime.now(UTC))
             with sessions.begin() as session:
@@ -231,5 +277,5 @@ class JeninAnswers:
             checked_claim(session, claim)
             features = municipal_ai_features(session, self.municipality, use_municipal_settings)
             cited_ids = [citation.chunk_id for citation in answer.selection.citations]
-            sources = self._sources(session, cited_ids) if features.public_policy_answers else []
+            sources = self._sources(session, cited_ids, public_base_url) if features.public_policy_answers else []
             return telegram_payload(claim, answer_text(answer.selection, sources))
