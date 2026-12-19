@@ -2,6 +2,11 @@
 
 Last updated 2026-12-19. See [Render pre-cutover verification](#2026-12-19-render-api-and-local-worker-pre-cutover). Historical Windows pilot patched on base `bf6076a`, rebuilt on port 8000 with Supabase `0029`. The [Windows patch verification](#2026-12-18-windows-patch-verification) closes the FR-38 feedback regression. Deployment remains paused. The [P17 timing and backup batch](#2026-12-18-p17-analytics-timing-and-encrypted-backup-runner) records prior live Analytics and prepared backup operation.
 
+## 2026-12-19 public access pushed and local Worker aligned
+
+- Approved code and documentation committed and pushed as a2cd37ca72acd65f8ed10b702895d4b3f4261f93, verified remote main. Local Worker rebuilt from that revision (image d2f5f10be8793d9427dcc1f01b9141f1f574ada6b07416189c1d2d2795c1ed61); old image retained as balagh-worker:rollback-before-public-access. Local .env TELEGRAM_PUBLIC_ACCESS_ENABLED=true; installed web.py hash 42c581c351f035b3 matches checkout. Fresh Worker heartbeat and shared 0029 verified, all 385 jobs Sent and zero Telegram pending. Old API/tunnel remain stopped. Last webhook error is the historical recovered 502 at 19:22:58 UTC.
+- User needs to set TELEGRAM_PUBLIC_ACCESS_ENABLED=true in Render and deploy a2cd37c; verify the Live dashboard and a new private-chat menu/report. The previous allowlisted menu 438 passed live; friend's public-chat access remains unverified. No webhook change or hosted migration.
+
 ## 2026-12-19 Render idle recovery and public-access rollout approval
 
 - User and friend reported no /start reply after Render had been idle. Telegram webhook matched the existing Render URL but held two updates and reported HTTP 502 at 19:22:58 UTC. Local Worker heartbeat was 1 s old and all existing jobs Sent. Hosted health request woke the API and returned 200; pending Telegram updates cleared to zero. Job 438 Sent on first attempt with a real Telegram delivery receipt at 19:24:03 UTC, the six-action menu addressed to the existing configured pilot chat. Public-access code was still local, so the friend's chat remained excluded by the deployed allowlist.

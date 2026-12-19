@@ -4,9 +4,9 @@ Last updated 2026-12-19. See [Windows patch verification](PROGRESS.md#2026-12-18
 
 ## Public Telegram access rollout checkpoint (2026-12-19)
 
-The user approved preparing automatic onboarding for any legitimate private Telegram chat. Code is tested locally and the user approved commit and push to GitHub main for Render rollout. New setting TELEGRAM_PUBLIC_ACCESS_ENABLED=true on Render permits private chats without manual IDs; default false preserves the restricted pilot. Existing webhook secret, sender/chat identity, citizen ownership and blocked citizen rules stay enforced. Targeted 30 and full isolated 220 tests passed. [Public-access evidence](PROGRESS.md#2026-12-19-public-telegram-access-prepared).
+Approved public access code committed and pushed as a2cd37ca72acd65f8ed10b702895d4b3f4261f93. Local Docker Worker rebuilt to image d2f5f10be879, local .env TELEGRAM_PUBLIC_ACCESS_ENABLED=true, matching web.py hash and fresh heartbeat. Keep old Worker rollback tag. Render was awakened after historical HTTP 502; Telegram queued updates drained and menu job 438 was delivered to original pilot chat. Current webhook matches Render, pending zero; Supabase 0029 preserved. [Progress](PROGRESS.md#2026-12-19-public-access-pushed-and-local-worker-aligned).
 
-**Next task:** deploy the approved public-access revision to Render with the flag true and rebuild the local Worker on the same revision with the flag in .env. Preserve the current Render URL, Supabase 0029 and webhook registration. Verify /health, existing user and a new friend's private /start, synthetic report, isolated own reports, and citizen sign-in. Public activation can be reversed by setting flag false and redeploying. No hosted migration or webhook change is needed.
+**Next task:** user must set TELEGRAM_PUBLIC_ACCESS_ENABLED=true in Render Environment and deploy a2cd37c. Verify healthy hosted API and a new friend's private /start, synthetic report, isolated own-report list and citizen website. Existing user menu passed. New-citizen live access awaits Render activation. No new migration or webhook change is needed. Revert flag false on Render if necessary.
 
 ## Current hosted checkpoint (2026-12-19)
 

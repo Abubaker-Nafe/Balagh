@@ -2,7 +2,39 @@
 
 Balagh is a municipal reporting pilot. Citizens submit reports through Telegram using text or a confirmed Arabic voice transcript, a map pin or written location, and up to three photos in the pilot workflow. The selected category determines provisional queue placement. Staff review and assign reports, request information, and verify resolutions. The worker records AI recommendations with supporting evidence. Authorized staff decide official priority, routing, and duplicate links.
 
-Use the [staff sign-in on port 8000](http://127.0.0.1:8000/staff/login) and the existing allowlisted Telegram bot for manual testing. See the [unified walkthrough](#unified-end-to-end-walkthrough), the [current checkpoint](docs/HANDOFF.md), and the [project scope](docs/PROJECT_CONTEXT.md).
+## Try Balagh
+
+- Open the [Telegram bot — @balagh_bot_bot](https://t.me/balagh_bot_bot) and send `/start` in a private chat to submit or track a report, or ask about approved municipal information.
+- Sign in to the [staff dashboard](https://balagh-kh1c.onrender.com/staff) with an authorized staff account.
+- The [API health endpoint](https://balagh-kh1c.onrender.com/health) returns HTTP 200 when the API can reach PostgreSQL.
+- Citizen website access is available through **فتح الموقع** in Telegram, which issues a single-use sign-in link.
+
+The hosted API/frontend runs on Render Free. The background Worker runs on Windows in Docker, and both use Supabase PostgreSQL. Public private-chat onboarding was enabled and a real menu delivery to a previously unlisted chat was verified on 2026-12-19 (job 441). Keep the local Worker online for Telegram responses, AI jobs, notifications, and document indexing. Render's free instance can sleep after inactivity and delay the first request while it wakes. [Free-tier limits](https://render.com/docs/free)
+
+See the [current hosted pilot](#current-hosted-pilot), [end-to-end walkthrough](#unified-end-to-end-walkthrough), and [project handoff](docs/HANDOFF.md).
+
+## Main features
+
+- Telegram intake with text, editable Arabic voice transcription, up to three photos, and a pin or written location.
+- Citizen report tracking, information-request replies, feedback and reopening requests.
+- Department-scoped staff dashboards, Admin/Head/Employee permissions, assignment, deadlines, resolution evidence, verified closure, and audit history.
+- Evidence-grounded AI recommendations and staff-controlled priority, routing and duplicate decisions.
+- Municipal Knowledge Base with document versioning, approvals, durable ingestion and source-cited Q&A.
+- Workload metrics, maps, PDF/CSV exports, and scoped read-only staff analytics.
+
+## AI and agents
+
+| Capability | Implementation |
+| --- | --- |
+| Arabic speech transcription | Groq `whisper-large-v3`, with citizen confirmation and text fallback. |
+| Photo observation and evidence extraction | Groq `qwen/qwen3.8-27b`; observations remain separate from the citizen's confirmed description. |
+| Report Triage Agent | LangGraph coordinates evidence extraction, deterministic policy evaluation and duplicate search. Outputs are advisory until staff review. |
+| Duplicate detection | Local multilingual MiniLM embeddings, lexical similarity, location and time constraints. |
+| Jenin municipal Q&A | Local multilingual E5 and MiniLM retrieval in PostgreSQL, Groq `openai/gpt-oss-120b` selects supported excerpts and citations. |
+| Staff policy search | Scoped retrieval and deterministic excerpt selection. |
+| Staff Analytics Agent | Rule-based question-to-tool selection with seven predefined read-only PostgreSQL reporting tools. |
+
+The project's two agent-style decision workflows are the LLM-assisted Report Triage Agent and the deterministic Staff Analytics Agent. Media adapters, retrieval pipelines, and the background Worker support them. For the presentation script, diagrams, model details and links to implementation, see [AI presentation summary](docs/AI_PRESENTATION_SUMMARY.md).
 
 ## Repository layout
 
@@ -14,7 +46,8 @@ Use the [staff sign-in on port 8000](http://127.0.0.1:8000/staff/login) and the 
 | [tests/](tests/) | PostgreSQL-backed tests for the API, intake, staff pages, and worker. |
 | [evals/](evals/) | Synthetic evaluation corpus, evaluation runner, and recorded comparisons. |
 | [knowledge_base/jenin/](knowledge_base/jenin/) | Jenin municipal source documents, review metadata, and the approved pilot corpus. |
-| [docs/](docs/) | Project context, roadmap, verification history, and the handoff for the next session. |
+| [docs/](docs/) | Project context, roadmap, verification history, the [AI presentation summary](docs/AI_PRESENTATION_SUMMARY.md), and handoff. |
+| [ops/](ops/) | Prepared encrypted remote backup runner and gated schedule template. |
 | [Dockerfile](Dockerfile), [Compose](compose.yaml), [Supabase override](compose.supabase.yaml), [CI workflow](.github/workflows/ci.yml) | Shared app and worker image, database service configurations, and GitHub Actions checks. |
 
 Run setup, Compose, and test commands from the repository root.
@@ -26,7 +59,7 @@ Run setup, Compose, and test commands from the repository root.
 
 ## Local setup
 
-Use this setup for a fresh checkout with a local PostgreSQL database. For the existing Windows pilot connected to Supabase, follow [Unified local instance](#unified-local-instance). Create a local configuration if needed.
+Use this setup for a fresh isolated development environment with a local PostgreSQL database. For the active Render/Supabase pilot, follow [Current hosted pilot](#current-hosted-pilot). Create a local configuration if needed.
 
 ```powershell
 if (-not (Test-Path -LiteralPath .env)) {
@@ -61,7 +94,7 @@ Migration `0009` stores staff sessions server-side. Reviewers sign in again afte
 
 ## Automated checks
 
-Run the regression suite on disposable PostgreSQL 17 with the pgvector extension available. The unified API and worker can continue to use Supabase while the fixture suite runs with isolated database and provider settings. For a concise repeatable command and the individual FR walkthroughs, see the [pre-deployment verification guide](docs/PRE_DEPLOYMENT_VERIFICATION.md).
+Run tests on disposable PostgreSQL 17 with pgvector. The hosted pilot can continue using Supabase while the isolated runner overrides database URLs, tokens and AI settings.
 
 ```powershell
 if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) {
@@ -69,81 +102,49 @@ if (-not (Test-Path -LiteralPath '.venv\Scripts\python.exe')) {
 }
 $balaghPython = '.venv\Scripts\python.exe'
 & $balaghPython -m pip install -e '.[test]'
-@'
-import os
-import subprocess
-import sys
-import time
-from uuid import uuid4
-
-name = f"balagh-test-{uuid4().hex[:8]}"
-password = uuid4().hex
-subprocess.run([
-    "docker", "run", "--rm", "-d", "--name", name, "--memory", "384m",
-    "--publish", "127.0.0.1::5432", "--env", "POSTGRES_USER=balagh",
-    "--env", f"POSTGRES_PASSWORD={password}", "--env", "POSTGRES_DB=balagh_test",
-    "pgvector/pgvector:pg17",
-], check=True, stdout=subprocess.DEVNULL)
-try:
-    for _ in range(40):
-        ready = subprocess.run([
-            "docker", "exec", name, "pg_isready", "-h", "127.0.0.1",
-            "-U", "balagh", "-d", "balagh_test",
-        ], stdout=subprocess.DEVNULL)
-        if ready.returncode == 0:
-            break
-        time.sleep(0.3)
-    else:
-        raise SystemExit("Disposable PostgreSQL did not become ready.")
-    port = subprocess.check_output(["docker", "port", name, "5432/tcp"], text=True)
-    port = port.strip().rsplit(":", 1)[1]
-    database_url = f"postgresql+psycopg://balagh:{password}@127.0.0.1:{port}/balagh_test"
-    environment = dict(
-        os.environ,
-        DATABASE_URL=database_url, TEST_DATABASE_URL=database_url,
-        SUPABASE_DATABASE_URL=database_url, ANALYTICS_DATABASE_URL="",
-        TELEGRAM_BOT_TOKEN="", TELEGRAM_TEST_CHAT_IDS="", TELEGRAM_PUBLIC_ACCESS_ENABLED="false",
-        TELEGRAM_WEBHOOK_SECRET="fixture-webhook-only", GROQ_API_KEY="",
-        GROQ_USAGE_ENABLED="false", GROQ_MODEL_RATES_USD="{}",
-        DUPLICATE_EMBEDDINGS_ENABLED="false", REPORT_EMBEDDING_CACHE_ENABLED="false",
-        PILOT_WORKFLOW_ENABLED="false", KNOWLEDGE_BASE_ENABLED="false",
-        JENIN_RAG_ENABLED="false", JENIN_MODEL_ALLOW_DOWNLOAD="false",
-        STAFF_AGENT_JOBS_ENABLED="false", WORKER_HEALTH_ENABLED="false",
-        MUNICIPAL_AI_SETTINGS_ENABLED="false", APP_BASE_URL="", MAP_TILE_URL="",
-    )
-    for setting in ("DATABASE_SCHEMA", "GROQ_DAILY_REQUEST_LIMIT", "GROQ_MONTHLY_REQUEST_LIMIT"):
-        environment.pop(setting, None)
-    subprocess.run([
-        sys.executable, "-B", "-m", "pytest", "-q", "--tb=short", "-p", "no:cacheprovider",
-    ], env=environment, check=True)
-finally:
-    subprocess.run(["docker", "stop", name], check=True, stdout=subprocess.DEVNULL)
-'@ | & $balaghPython -X utf8 -
+& $balaghPython -B tests/run_disposable.py -rs
 ```
 
-The suite uses fixture Telegram delivery and provider responses. It covers intake, evidence access, staff permissions, policy decisions, duplicate review, migrations, and worker recovery. See the [latest regression and rollout evidence](docs/PROGRESS.md#2026-12-14-approved-0029-schema-upgrade).
-
-Set `BALAGH_RUN_CAPACITY=1` before running the disposable database checks to include the pilot measurements in `tests/test_pilot_capacity.py`. They time synthetic webhook confirmations, citizen reads, staff queue reads, Knowledge Base retrieval, and read-only analytics. Record these observations separately from live provider and hosted acceptance.
-
-## Unified local instance
-
-Open [the staff dashboard](http://127.0.0.1:8000/staff) and use the configured `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD`. The browser and dedicated Telegram bot share the Windows API and private `balagh` schema in Supabase. The worker has no published port. Cloudflare forwards the bot webhook to the API, so Telegram testing requires the PC, Docker, and tunnel to be running.
-
-The pilot database is at `0029` after the verified backup and upgrade. Roads, Water, Waste, and Street lighting are active. Administrators can configure additional categories and map them to departments. New drafts use the pilot workflow. Existing reports retain their original workflows. Queued staff jobs and the scoped Analytics reader are active. Worker health requires the tested candidate images and separate approval to set `WORKER_HEALTH_ENABLED=true` on the API and worker. The live Analytics timing check also awaits the candidate rollout. [Pilot status](docs/HANDOFF.md#where-to-resume)
-
-For citizen sign-in links, `APP_BASE_URL` must match the registered HTTPS origin. Set `FORWARDED_ALLOW_IPS` to the active tunnel's Docker IP so the API recognizes HTTPS. The approved 2026-12-18 local recovery restored the public citizen entry and matched the webhook. Use the [read-only webhook check](#check-the-unified-webhook) after a tunnel restart and before testing the website link.
-
-For an approved API and worker rollout against the current schema, use both Compose files and target the two application services. Keep the working tunnel container so its registered HTTPS address stays valid.
+For the complete suite including capacity and Analytics profiling:
 
 ```powershell
-docker compose -f compose.yaml -f compose.supabase.yaml config -q
-docker compose -f compose.yaml -f compose.supabase.yaml build api worker
-docker compose -f compose.yaml -f compose.supabase.yaml up -d --no-deps --no-build --wait api worker
-docker compose -f compose.yaml -f compose.supabase.yaml exec -T api alembic current
-docker compose -f compose.yaml -f compose.supabase.yaml exec -T api python -m balagh webhook-status --check
+$env:BALAGH_RUN_CAPACITY = '1'
+$env:BALAGH_PROFILE_ANALYTICS = '1'
+& .\.venv\Scripts\python.exe -B tests/run_disposable.py -rs
 ```
 
-For a schema change, back up and rehearse the migration on disposable PostgreSQL before applying the approved revision to Supabase. The Supabase Compose override puts the migration job under a separate profile. The local Knowledge Base correction was rebuilt against the existing `0029` schema. Worker health activation and online deployment retain their separate approval gates. [Database recovery and rollout](docs/DATABASE_RECOVERY.md)
+The latest tested public-access revision passed **220 automated tests, with zero failures or skips**. Fixture runs use synthetic data and provider responses. The [pre-deployment verification guide](docs/PRE_DEPLOYMENT_VERIFICATION.md) covers individual functional checks, and the [progress log](docs/PROGRESS.md#2026-12-19-public-telegram-access-prepared) records automated and live evidence separately.
+
+<a id="unified-local-instance"></a>
+
+## Current hosted pilot
+
+```mermaid
+flowchart TD
+    T[Telegram] --> A[Render API and frontend]
+    B[Citizen and staff browsers] --> A
+    A <--> S[(Supabase PostgreSQL)]
+    W[Local Windows Docker Worker] <--> S
+    W --> G[Groq API]
+    W --> E[Local E5 and MiniLM models]
+    W --> T
+```
+
+The API and frontend are one hosted web service. PostgreSQL uses the private `balagh` schema at revision `0029`. A single local Worker uses the same database and HTTPS origin. The retired local API and Quick Tunnel are stopped. The Worker has no public port requirement.
+
+Roads, Water, Waste, and Street lighting have been enabled; Administrators may configure further categories with department mappings. The pilot workflow, Knowledge Base, Jenin RAG, duplicate embeddings, provider usage, municipal AI settings, scoped staff jobs, Analytics reader and Worker health are enabled. See [project scope](docs/PROJECT_CONTEXT.md) and [handoff](docs/HANDOFF.md).
+
+To resume the current Worker after a PC restart, open Docker Desktop and run from the repo root:
+
+```powershell
+docker compose -f compose.yaml -f compose.supabase.yaml up -d --no-deps worker
+docker compose -f compose.yaml -f compose.supabase.yaml ps
+docker compose -f compose.yaml -f compose.supabase.yaml exec -T worker python -m balagh webhook-status --check
+```
+
+Use the [hosted staff dashboard](https://balagh-kh1c.onrender.com/staff) with configured staff credentials. The local `APP_BASE_URL` must match the Render HTTPS origin for citizen links. The online API can accept incoming requests while the Worker is stopped, but Telegram responses, AI jobs and notifications will wait in the durable queue until it resumes.
+
+Keep the cached E5 model volume and the current Worker image for recovery. For schema changes, back up and rehearse on disposable PostgreSQL before applying the approved revision to Supabase. [Database recovery and rollout](docs/DATABASE_RECOVERY.md)
 
 General municipal document ingestion uses revisions `0022` and `0023`, a cached multilingual embedding model, and `KNOWLEDGE_BASE_ENABLED=true` on both services. An Admin uploads a PDF, UTF-8 text or Markdown document in **Knowledge Base**, waits for **Ready**, reviews the extracted text, and activates the version. The Jenin-configured Telegram bot retrieves active, approved public uploads in the Jenin municipality alongside the separately reviewed corpus. Sign in with the Jenin Admin account for those uploads. Demo-municipality uploads remain in their own scope. Staff open **Search policies** and citizens choose **اسأل البلدية** in Telegram. Use synthetic documents on a disposable database. Public release of municipal sources needs explicit approval.
 
@@ -157,20 +158,20 @@ The current reviewed corpus has one approved public section, **المشاريع 
 2. Verify each proposed citizen section against its source. Use the document filename and the full breadcrumb joined with ` / ` as the keys in `config/section_reviews.json`. Enter `source_id`, the exact registry `source_url`, the section's SHA-256 from `read_document()`, `audience`, and `checked_on`. Set `valid_from` and `valid_until` where applicable. Variable information requires a validity end date. A verified replacement for the unavailable community guide also needs `replaces_source` set to `community_guide`.
 3. After approval of the schema rollout, use `JENIN_RAG_ENABLED=true` and restart the local worker to synchronize the corpus. An unchanged scan reuses the indexed version. An edit creates a new Ready version and retires the superseded version when the scan commits.
 4. Sign in as the scoped Administrator and open **Knowledge Base** → the document → **Review extracted text**. Confirm the section review, audience, source, and dates. Return to the version and confirm public release when activating it. Unmapped sections and staff-only versions remain outside citizen retrieval.
-5. In the allowlisted Telegram chat, choose **اسأل البلدية** and ask about the approved section. Expect a traceable excerpt and source link. Check that an unsupported question receives the no-source reply and a question about your own report points to **بلاغاتي** or **فتح الموقع**.
+5. In a private Telegram chat, choose **اسأل البلدية** and ask about the approved section. Expect a traceable excerpt and source link. Check that an unsupported question receives the no-source reply and a question about your own report points to **بلاغاتي** or **فتح الموقع**.
 
-The HTTP API queues questions and performs staff text search in PostgreSQL. The CPU worker owns E5 chunking and inference, hybrid ranking, Groq evidence selection, and Telegram delivery. Keep Jenin examples and review data in disposable PostgreSQL during development.
+The HTTP API queues questions and staff search jobs. The CPU Worker handles E5 and MiniLM inference, hybrid retrieval, Groq excerpt selection and Telegram delivery. PostgreSQL stores document versions and indexed chunks. Keep Jenin examples and review data in disposable PostgreSQL during development.
 
 ### Unified end-to-end walkthrough
 
-Sign in at `http://127.0.0.1:8000/staff/login` with `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD`. The account label should read **Administrator**. The configured demo Reviewer has the older review permissions and sees neither **Staff accounts** nor **Notifications**. Use [Staff accounts](http://127.0.0.1:8000/staff/accounts) to create a Head or Employee with a department. A Head sees that department's queue and can review its new reports. An Employee sees only reports assigned to them.
+Sign in at `https://balagh-kh1c.onrender.com/staff/login` with `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD`. The account label should read **Administrator**. The configured demo Reviewer has the older review permissions and sees neither **Staff accounts** nor **Notifications**. Use [Staff accounts](https://balagh-kh1c.onrender.com/staff/accounts) to create a Head or Employee with a department. A Head sees that department's queue and can review its new reports. An Employee sees only reports assigned to them.
 
-Start a fresh Telegram draft and use its receipt reference. Reports submitted under the original demo workflow retain the legacy status form. The unified app also has [History](http://127.0.0.1:8000/staff/history), [Categories](http://127.0.0.1:8000/staff/categories), [Departments](http://127.0.0.1:8000/staff/departments), and [Citizen access](http://127.0.0.1:8000/staff/citizens).
+Start a fresh Telegram draft and use its receipt reference. Reports submitted under the original demo workflow retain the legacy status form. The unified app also has [History](https://balagh-kh1c.onrender.com/staff/history), [Categories](https://balagh-kh1c.onrender.com/staff/categories), [Departments](https://balagh-kh1c.onrender.com/staff/departments), and [Citizen access](https://balagh-kh1c.onrender.com/staff/citizens).
 
-To create a category as Administrator, go to [Add category](http://127.0.0.1:8000/staff/categories#add-category). Set a unique code, staff and Arabic labels, department mapping and targets. Leave **Available in Telegram intake** checked to publish the category. Start a fresh Telegram draft to see it. See the [SRS verification matrix](docs/UNIFIED_SRS_VERIFICATION.md) for earlier walkthroughs and remaining checks.
+To create a category as Administrator, go to [Add category](https://balagh-kh1c.onrender.com/staff/categories#add-category). Set a unique code, staff and Arabic labels, department mapping and targets. Leave **Available in Telegram intake** checked to publish the category. Start a fresh Telegram draft to see it. See the [SRS verification matrix](docs/UNIFIED_SRS_VERIFICATION.md) for earlier walkthroughs and remaining checks.
 
 1. In the private bot chat, send `/start`. If a draft is open, cancel it and confirm cancellation to test the pilot with a new draft. Choose **إرسال بلاغ جديد** and select Roads, Water, Waste, or Street lighting. Enter a synthetic description such as `Pilot test: pothole next to Cedar School`. Tap **تخطي** to skip images or **تم** after adding up to three JPEG, PNG, or WebP images. Use Telegram's **Send as file** to preserve PNG and WebP. Send a pin or a written street with a landmark, then confirm once and save the `BLG-…` reference from the Telegram receipt.
-2. In Chrome, open the same reference from its category card. As Admin, a **Submitted** report has **Start review**, a provisional department and its review deadline. When the matching Head opens the active department queue, eligible new reports on that page move to **Under review** automatically. Under **Report action**, choose **Request information**, enter a synthetic question, and submit. Expect **Waiting for information**, a Telegram delivery status on the report, and an audit event. Admin can also open **View deliveries** beside the receipt or visit [Notifications](http://127.0.0.1:8000/staff/notifications). Successful report messages appear in **All deliveries**. Use **Failures and retries** to find delivery failures. **Retry notification** appears on a failed delivery.
+2. In Chrome, open the same reference from its category card. As Admin, a **Submitted** report has **Start review**, a provisional department and its review deadline. When the matching Head opens the active department queue, eligible new reports on that page move to **Under review** automatically. Under **Report action**, choose **Request information**, enter a synthetic question, and submit. Expect **Waiting for information**, a Telegram delivery status on the report, and an audit event. Admin can also open **View deliveries** beside the receipt or visit [Notifications](https://balagh-kh1c.onrender.com/staff/notifications). Successful report messages appear in **All deliveries**. Use **Failures and retries** to find delivery failures. **Retry notification** appears on a failed delivery.
 3. In the same private Telegram chat, use the `/reply BLG-… request-number answer` command shown in the bot's message. A stale request number leaves the report waiting. A valid reply produces an acknowledgement, shows the answer in the staff audit, returns the report to **Submitted**, and pushes the review deadline out by the wait.
 4. Start review again and accept the report for its department. Assign it to an active Employee in that department with a reason. Sign in as that Employee and use **Start work**. In **Work questions**, choose **Ask citizen for work details** and send a synthetic question. Reply using the exact Telegram command. The reply appears in **Work questions**. The report stays **In progress** and keeps its resolution deadline. Unrelated department reports return HTTP 404.
 5. For media and triage, try a second synthetic report with a short Arabic voice note and staged photo. Confirm or edit the transcript before submission. Expect separately displayed photo observations and pending recommendations where evidence supports them. Test **Apply** or **Dismiss** and read the decision in **Audit**.
@@ -178,9 +179,9 @@ To create a category as Administrator, go to [Add category](http://127.0.0.1:800
 7. After the [webhook and origin check](#check-the-unified-webhook) passes, choose **فتح الموقع** from the bot menu and open the link promptly. Its default lifetime is three minutes. Expect the signed-in citizen's own reports and public history. Reopen the original link in an incognito window and expect a fresh link request. Submit feedback for the resolved report. Use the report page's reopening form or Telegram's `/reopen BLG-… reason`. As Head or Admin, accept the request to return the report to **In progress** or decline it with a reason. Resolve again if needed and use **Verify and close**. An assigned Employee receives a permission denial for verification. Expect **Closed** after Head or Admin verification.
 8. To test duplicates, submit two fresh synthetic reports with the same category, description, and pin. In Chrome, open the second report after triage finishes. Choose **Start review**, then **Link and close duplicate** under **Possible duplicates**. Expect the secondary report in **History**, an audit entry, a citizen notification, and the earlier report in its prior state. A report submitted after a verified repair should remain a separate incident.
 9. On a synthetic report with a finished analysis, sign in as Admin, the matching Head, or the assigned Employee and click **Request re-analysis** in **Triage suggestions**. Expect a new version with **Analysis processing** and **Earlier analyses**. Inspect **Audit** as Head or Admin for the staff request and earlier decisions. An assigned Employee can review a current Low or Medium suggestion while working if official priority is unset or matches. For closure correction, Admin can close existing assigned work administratively and a Head or Admin can choose **Correct closure and return to work** with a reason. Expect **In progress** with the same assignment and deadline.
-10. Open [Workload](http://127.0.0.1:8000/staff/workload) as Admin or Head. Filter by UTC submission dates, category and status. Check counts, recorded review and resolution times, and target rates. Choose **This week** or **This month** to update the range, then **Download reports CSV** or **Download management PDF**. Confirm the files match the filters. Use **Download report PDF** on a matching report. Admin gets municipal totals, Head gets their department, and Employee export requests receive HTTP 403.
+10. Open [Workload](https://balagh-kh1c.onrender.com/staff/workload) as Admin or Head. Filter by UTC submission dates, category and status. Check counts, recorded review and resolution times, and target rates. Choose **This week** or **This month** to update the range, then **Download reports CSV** or **Download management PDF**. Confirm the files match the filters. Use **Download report PDF** on a matching report. Admin gets municipal totals, Head gets their department, and Employee export requests receive HTTP 403.
 11. In **Workload**, confirm the reassignment, citizen feedback, and processing panels follow the same filters. Open **Show reports on map** and select a pin to reach its report. A Roads Head sees authorized Roads pins and cells. A citizen opens **خريطة بلاغاتي** from their HTTPS report site and sees only their own pins.
-12. Open [Audit log](http://127.0.0.1:8000/staff/audit) as Admin or Head. Filter by UTC event date or enter the number from a report reference. Download **Audit CSV**. Admin can include municipal settings. Heads see department-scoped report events. Open a report to read its full authorized timeline.
+12. Open [Audit log](https://balagh-kh1c.onrender.com/staff/audit) as Admin or Head. Filter by UTC event date or enter the number from a report reference. Download **Audit CSV**. Admin can include municipal settings. Heads see department-scoped report events. Open a report to read its full authorized timeline.
 
 ### Map tiles and Analytics Agent
 
@@ -190,7 +191,7 @@ The Analytics Agent requires a dedicated PostgreSQL login role for the same data
 
 After an approved upgrade to `0028`, set `STAFF_AGENT_JOBS_ENABLED=true` on the API and worker. **Search policies** and **Analytics** show a queued run and a link to refresh its result. The Analytics API returns HTTP 202 and a `Location` result URL for a queued question. The job keeps the submitting staff scope and rechecks it when running and displaying results. On the configured Jenin worker, the same setting also makes corpus synchronization a recoverable job. Administrators can inspect its outcome in **Knowledge Base**. Publishing a reviewed version still requires the regular scoped Admin action.
 
-As Admin or Head, open [Analytics](http://127.0.0.1:8000/staff/analytics). Ask `Which department has the most overdue reports?` or `Which areas have the most water complaints?`. Check the data source, dates, filters, definition, and numeric rows. A request to delete reports is refused and recorded in the audit. Employees receive HTTP 403. The agent uses a fixed set of reporting tools and answers only supported question types.
+As Admin or Head, open [Analytics](https://balagh-kh1c.onrender.com/staff/analytics). Ask `Which department has the most overdue reports?` or `Which areas have the most water complaints?`. Check the data source, dates, filters, definition, and numeric rows. A request to delete reports is refused and recorded in the audit. Employees receive HTTP 403. The agent uses a fixed set of reporting tools and answers only supported question types.
 
 ## Historical preview fixtures
 
@@ -200,24 +201,26 @@ The retired preview used synthetic reports, staff accounts, and queued failures.
 - **F17** uses a report and a photo from different locations. Staff can apply the department recommendation while official priority stays **Awaiting review**. [Grounding tests](tests/test_eval.py)
 - **Staff and recovery fixtures** cover the centered department card, out-of-scope denial, and retry history using a fixture Telegram sender. [Staff scope tests](tests/test_staff_scope.py) · [Notification tests](tests/test_notifications.py)
 
-## Local pilot walkthrough
+<a id="local-pilot-walkthrough"></a>
+
+## Hosted pilot walkthrough
 
 Use the [unified end-to-end walkthrough](#unified-end-to-end-walkthrough) for the full staff workflow, or follow the [release smoke checklist](docs/HANDOFF.md#release-smoke-on-port-8000) for one synthetic report from Telegram to verified closure. `PILOT_WORKFLOW_ENABLED=true` selects the pilot intake and lifecycle for new drafts. `INFORMATION_WAIT_HOURS` sets the response window for new requests and defaults to 168 hours.
 
 ## Live Telegram walkthrough
 
-In restricted mode, `TELEGRAM_TEST_CHAT_IDS` lists the numeric IDs of approved private chats. To open the deployed pilot to new users, enable `TELEGRAM_PUBLIC_ACCESS_ENABLED=true` in the hosted API's environment and redeploy the tested release. Keep the local Worker's configuration aligned. No new webhook registration or database migration is needed. In a private chat, send `/start` to open the menu. **إرسال بلاغ جديد** starts a report, **بلاغاتي** lists the citizen's own reports, and **فتح الموقع** sends a secure single-use website link when the HTTPS origin matches. **اسأل البلدية** can answer from approved public Jenin sources. The bot abstains when it lacks a suitable source. [Pilot walkthrough](#unified-end-to-end-walkthrough)
+The deployed pilot enables `TELEGRAM_PUBLIC_ACCESS_ENABLED=true` for new users in private chats. Restricted development mode uses `TELEGRAM_TEST_CHAT_IDS`. Keep the hosted API and local Worker's configuration aligned. Switching the public-access mode requires an API redeploy; the existing database and webhook are compatible. In a private chat, send `/start` to open the menu. **إرسال بلاغ جديد** starts a report, **بلاغاتي** lists the citizen's own reports, and **فتح الموقع** sends a secure single-use website link when the HTTPS origin matches. **اسأل البلدية** can answer from approved public Jenin sources. The bot abstains when it lacks a suitable source. [Pilot walkthrough](#unified-end-to-end-walkthrough)
 
 ### Check the unified webhook
 
 Run these read-only checks from the repository root.
 
 ```powershell
-curl.exe --fail http://127.0.0.1:8000/health
-docker compose -f compose.yaml -f compose.supabase.yaml exec -T api python -m balagh webhook-status --check
+curl.exe --fail --max-time 90 https://balagh-kh1c.onrender.com/health
+docker compose -f compose.yaml -f compose.supabase.yaml exec -T worker python -m balagh webhook-status --check
 ```
 
-Check the bot identity, the registered `/telegram/webhook` path, pending updates, and any last delivery error. If the registration differs from `APP_BASE_URL`, verify which address the current tunnel serves before proposing a repair. A bot with a working webhook can still send an outdated citizen website link when its local origin setting is stale. Obtain approval before changing the webhook.
+Verify that the registered webhook matches `https://balagh-kh1c.onrender.com/telegram/webhook`, pending updates are draining, and the Worker is responding on the hosted Notifications page. If Telegram reports a 502 after inactivity, open the health URL to wake Render, wait for 200, and retry a private `/start`. Inspect the last error timestamp to distinguish historical from current errors. If the registration differs from `APP_BASE_URL`, verify the intended hosted origin and obtain approval before changing the webhook.
 
 Use the response's `X-Request-ID` to find a request in the application logs. Worker logs give the job ID, kind, attempt and state. Administrators can open **Notifications** to check the backlog and recent delivery outcomes.
 
@@ -284,6 +287,26 @@ The pre-`0029` pilot archive was restored in disposable PostgreSQL and upgraded 
 
 The one-shot backup tool runs `python -m balagh.backup_database export --directory $env:BALAGH_BACKUP_DIRECTORY` with PostgreSQL client tools and an operator-configured connection. Its separate `check` action verifies the latest archive's age and integrity. The prepared [remote backup runner](ops/backup_remote.py) encrypts each dump and manifest with age, uploads to a private R2 bucket, verifies the downloaded ciphertext and publishes a completion marker and heartbeat. The [GitHub Actions template](ops/backup-workflow.yml) runs twice daily when installed and explicitly enabled in the approved private repository. The encrypted disposable PostgreSQL/S3 rehearsal passed. Actual recurring activation and the off-workstation recovery drill await the operating decisions and approval. [Backup plan and rehearsal commands](docs/DATABASE_RECOVERY.md#daily-backup-and-recovery-evidence)
 
-## Hosted staging
+<a id="hosted-staging"></a>
 
-The current pilot runs the API and Worker on Windows and uses Supabase for PostgreSQL. Online deployment requires separate approval. For approved hosting, build the `api` Docker target for the HTTPS endpoint and the `worker` target for private background processing. Confirm the Worker host, Jenin E5 model cache, settings and database connection in the rollout plan. Run only approved migration revisions and obtain approval before changing the Telegram webhook. [Deployment options](docs/ROADMAP.md#deployment-options) · [Release handoff](docs/HANDOFF.md)
+## Deployment and updates
+
+The current deployment uses one Render Free Docker Web Service for FastAPI and the bundled frontend, with the local Worker running from the same tested source revision. The Render service uses the root Dockerfile's final `api` target, port `8000`, and health path `/health`.
+
+Keep existing credentials private. On Render, `DATABASE_URL` is the Supabase Session pooler URI (the local `SUPABASE_DATABASE_URL` value), `DATABASE_SCHEMA=balagh`, `STAFF_SECURE_COOKIE=true`, and `APP_BASE_URL=https://balagh-kh1c.onrender.com`. Retain the verified hosted proxy configuration, webhook secret, matching staff session secret, Analytics reader connection and feature flags. The Telegram bot token and Groq credential are used by the local Worker.
+
+For an approved code update:
+
+1. Run the [isolated regression suite](#automated-checks), review the code and push the tested revision.
+2. Deploy that same revision to Render and verify the hosted `/health` and staff sign-in.
+3. Rebuild and restart only the local Worker against the existing Supabase configuration.
+
+```powershell
+docker compose -f compose.yaml -f compose.supabase.yaml build worker
+docker compose -f compose.yaml -f compose.supabase.yaml up -d --no-deps --no-build worker
+docker compose -f compose.yaml -f compose.supabase.yaml exec -T worker python -m balagh webhook-status --check
+```
+
+4. Test a new Telegram report from submission through analysis and staff workflow. Confirm the receipt and subsequent notifications, citizen sign-in and ownership, and cited Q&A. Keep the previous image available for rollback until checks pass.
+
+Run only approved database migrations and obtain approval before changing the webhook. The hosted cutover and a new public-chat menu delivery passed, while the full hosted acceptance rehearsal, remaining non-functional checks and activation of recurring off-PC backups are still open. See the [release handoff](docs/HANDOFF.md), [verification ledger](docs/UNIFIED_SRS_VERIFICATION.md), and [deployment options](docs/ROADMAP.md#deployment-options).
