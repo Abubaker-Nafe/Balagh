@@ -1,6 +1,18 @@
 # Balagh handoff
 
-Last updated 2026-12-18. See [Windows patch verification](PROGRESS.md#2026-12-18-windows-patch-verification), [P17 timing and backup](PROGRESS.md#2026-12-18-p17-analytics-timing-and-encrypted-backup-runner), [backup activation instructions](DATABASE_RECOVERY.md#configure-the-prepared-runner-after-approval) and [current SRS count](UNIFIED_SRS_VERIFICATION.md#current-srs-v35-requirement-count).
+Last updated 2026-12-19. See [Windows patch verification](PROGRESS.md#2026-12-18-windows-patch-verification), [P17 timing and backup](PROGRESS.md#2026-12-18-p17-analytics-timing-and-encrypted-backup-runner), [backup activation instructions](DATABASE_RECOVERY.md#configure-the-prepared-runner-after-approval) and [current SRS count](UNIFIED_SRS_VERIFICATION.md#current-srs-v35-requirement-count).
+
+## Public Telegram access rollout checkpoint (2026-12-19)
+
+The user approved preparing automatic onboarding for any legitimate private Telegram chat. Code is tested locally and the user approved commit and push to GitHub main for Render rollout. New setting TELEGRAM_PUBLIC_ACCESS_ENABLED=true on Render permits private chats without manual IDs; default false preserves the restricted pilot. Existing webhook secret, sender/chat identity, citizen ownership and blocked citizen rules stay enforced. Targeted 30 and full isolated 220 tests passed. [Public-access evidence](PROGRESS.md#2026-12-19-public-telegram-access-prepared).
+
+**Next task:** deploy the approved public-access revision to Render with the flag true and rebuild the local Worker on the same revision with the flag in .env. Preserve the current Render URL, Supabase 0029 and webhook registration. Verify /health, existing user and a new friend's private /start, synthetic report, isolated own reports, and citizen sign-in. Public activation can be reversed by setting flag false and redeploying. No hosted migration or webhook change is needed.
+
+## Current hosted checkpoint (2026-12-19)
+
+Render Free serves the [API/frontend](https://balagh-kh1c.onrender.com/staff) from main commit 7afb384. Local Docker Worker cdf2f9299b62 uses the same Render APP_BASE_URL and Supabase schema 0029. Existing bot webhook matches Render. New BLG-000026 is visible on hosted report page, Submitted with Triage suggestions. Receipt job 436 and triage job 437 Sent first attempt, actual receipt confirmed. The original 15 reports plus new report are preserved, all 383 jobs Sent and zero pending/error. Old local API and tunnel stopped, Worker and model volume retained. [Live cutover evidence](PROGRESS.md#2026-12-19-render-hybrid-cutover-verified).
+
+**Next task:** P18 hosted hybrid smoke with actual voice/photos, staff question/reply, assignment/closure/delivery, citizen sign-in/ownership/feedback and approved Jenin citation. P17 NFR-18 recurring backup still requires owner/storage/runner/alert decisions and approval. Other NFR and final sign-off remain. Keep Worker running while bot is used; Render Free may sleep after inactivity. Keep the API and Worker versions aligned. New hosted migration or webhook change requires separate approval. Earlier local checkpoint below is historical.
 
 ## Where to resume
 

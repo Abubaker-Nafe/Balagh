@@ -42,6 +42,7 @@ if (-not (Test-Path -LiteralPath .env)) {
 | `PILOT_ADMIN_USERNAME` and `PILOT_ADMIN_PASSWORD` | Optional settings for the explicit `python -m balagh seed-admin` command. Use a distinct username and a password of at least 12 characters on the intended pilot database. |
 | `STAFF_SECURE_COOKIE` | Set `false` for loopback HTTP and `true` for HTTPS staging. |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `TELEGRAM_TEST_CHAT_IDS` | Configure these for the live test. Use a random webhook secret with letters, digits, underscores, or hyphens and comma-separated private chat IDs. Keep each dedicated test bot on its own database. |
+| `TELEGRAM_PUBLIC_ACCESS_ENABLED` | Defaults to `false`. Set to `true` on the hosted API to let any Telegram user start the bot in a private chat without registering their ID. The webhook secret, sender/chat identity validation, citizen ownership, and Admin blocking still apply. |
 | `DRAFT_IDLE_MINUTES` | Optional inactivity timeout in minutes. Defaults to 30. |
 | `GROQ_API_KEY` | Add one Groq API key to the local `.env` for speech, photo observations, and triage evidence extraction. Text intake and manual routing work without this key. [Create a key](https://console.groq.com/keys) |
 | `GROQ_ASR_MODEL`, `GROQ_VISION_MODEL`, and `GROQ_TRIAGE_MODEL` | Optional model overrides. Speech defaults to `whisper-large-v3`. Vision and triage extraction default to `qwen/qwen3.8-27b`. [Speech models](https://console.groq.com/docs/speech-to-text), [Qwen model](https://console.groq.com/docs/model/qwen/qwen3.8-27b) |
@@ -101,7 +102,7 @@ try:
         os.environ,
         DATABASE_URL=database_url, TEST_DATABASE_URL=database_url,
         SUPABASE_DATABASE_URL=database_url, ANALYTICS_DATABASE_URL="",
-        TELEGRAM_BOT_TOKEN="", TELEGRAM_TEST_CHAT_IDS="",
+        TELEGRAM_BOT_TOKEN="", TELEGRAM_TEST_CHAT_IDS="", TELEGRAM_PUBLIC_ACCESS_ENABLED="false",
         TELEGRAM_WEBHOOK_SECRET="fixture-webhook-only", GROQ_API_KEY="",
         GROQ_USAGE_ENABLED="false", GROQ_MODEL_RATES_USD="{}",
         DUPLICATE_EMBEDDINGS_ENABLED="false", REPORT_EMBEDDING_CACHE_ENABLED="false",
@@ -205,7 +206,7 @@ Use the [unified end-to-end walkthrough](#unified-end-to-end-walkthrough) for th
 
 ## Live Telegram walkthrough
 
-`TELEGRAM_TEST_CHAT_IDS` lists the numeric IDs of approved private chats. In the allowlisted chat, send `/start` to open the menu. **إرسال بلاغ جديد** starts a report, **بلاغاتي** lists the citizen's own reports, and **فتح الموقع** sends a secure single-use website link when the HTTPS origin matches. **اسأل البلدية** can answer from approved public Jenin sources. The bot abstains when it lacks a suitable source. [Pilot walkthrough](#unified-end-to-end-walkthrough)
+In restricted mode, `TELEGRAM_TEST_CHAT_IDS` lists the numeric IDs of approved private chats. To open the deployed pilot to new users, enable `TELEGRAM_PUBLIC_ACCESS_ENABLED=true` in the hosted API's environment and redeploy the tested release. Keep the local Worker's configuration aligned. No new webhook registration or database migration is needed. In a private chat, send `/start` to open the menu. **إرسال بلاغ جديد** starts a report, **بلاغاتي** lists the citizen's own reports, and **فتح الموقع** sends a secure single-use website link when the HTTPS origin matches. **اسأل البلدية** can answer from approved public Jenin sources. The bot abstains when it lacks a suitable source. [Pilot walkthrough](#unified-end-to-end-walkthrough)
 
 ### Check the unified webhook
 

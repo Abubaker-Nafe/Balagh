@@ -78,3 +78,26 @@ def test_webhook_registration_accepts_an_origin_and_preserves_updates(capsys):
         "drop_pending_updates": False,
     })]
     assert SECRET not in capsys.readouterr().out
+
+
+def test_public_webhook_registration_allows_an_empty_test_allowlist():
+    requests = []
+
+    def bot_api(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    settings = cli_settings().model_copy(update={
+        "telegram_test_chat_ids": "", "telegram_public_access_enabled": False,
+    })
+    with httpx.Client(transport=httpx.MockTransport(bot_api)) as client:
+        telegram = TelegramClient(BOT_TOKEN, client)
+        with pytest.raises(SystemExit, match="TELEGRAM_TEST_CHAT_IDS"):
+            register_webhook(telegram, settings, ORIGIN)
+        register_webhook(telegram, settings.model_copy(update={
+            "telegram_public_access_enabled": True,
+        }), ORIGIN)
+
+    assert len(requests) == 1
+    assert requests[0]["drop_pending_updates"] is False
+    assert requests[0]["secret_token"] == SECRET

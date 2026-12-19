@@ -221,7 +221,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             logger.warning("Telegram update rejected because webhook credentials were invalid.")
             raise HTTPException(status_code=403, detail="Invalid webhook credentials.")
         chat_id = update.private_chat_id()
-        if chat_id is None or chat_id not in permitted_chats:
+        if chat_id is None or (
+            not settings.telegram_public_access_enabled and chat_id not in permitted_chats
+        ):
             logger.warning("Telegram update ignored because the chat context was unauthorized.")
             return {"ok": True}
         with session.begin():

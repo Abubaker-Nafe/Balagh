@@ -1,11 +1,13 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from threading import Barrier
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+import conftest
 from balagh import intake
 from balagh.models import (
     CitizenAccount,
@@ -20,6 +22,7 @@ from balagh.models import (
 )
 from balagh.web import create_app
 from balagh.worker import deliver_next
+from conftest import DemoChat
 from test_worker import FakeTelegram
 
 
@@ -335,3 +338,43 @@ def test_webhook_ignores_unapproved_and_non_private_chats(chat, sessions, caplog
         assert session.scalar(select(Draft)) is None
         assert session.scalar(select(Report)) is None
         assert session.scalar(select(TelegramJob)) is None
+
+
+def test_public_access_accepts_new_private_citizens_and_preserves_scope(settings, sessions, monkeypatch):
+    public_settings = settings.model_copy(update={
+        "telegram_public_access_enabled": True, "telegram_test_chat_ids": "",
+    })
+    with TestClient(create_app(public_settings)) as client:
+        chat = DemoChat(client, sessions, count(1000))
+        first_id = conftest.CHAT_ID
+        chat.submit("roads")
+        second_id = first_id + 1
+        monkeypatch.setattr(conftest, "CHAT_ID", second_id)
+        chat.submit("water")
+        with sessions() as session:
+            first, second = session.scalars(select(Report).order_by(Report.id)).all()
+            assert (first.citizen_id, second.citizen_id) == (first_id, second_id)
+            first_ref, second_ref = first.reference, second.reference
+        assert chat.post(chat.callback("menu:reports")).status_code == 200
+        with sessions() as session:
+            listing = session.scalar(select(TelegramJob).order_by(TelegramJob.id.desc()).limit(1))
+            assert listing.payload["chat_id"] == second_id
+            assert second_ref in listing.payload["text"]
+            assert first_ref not in listing.payload["text"]
+            job_count = len(session.scalars(select(TelegramJob)).all())
+        group = chat.message(text="/start")
+        group["message"]["chat"]["type"] = "group"
+        mismatched_sender = chat.callback("menu:new")
+        mismatched_sender["callback_query"]["from"]["id"] = first_id
+        missing_secret = chat.message(text="/start")
+        assert chat.post(group).status_code == 200
+        assert chat.post(mismatched_sender).status_code == 200
+        assert client.post("/telegram/webhook", json=missing_secret).status_code == 403
+        with sessions.begin() as session:
+            for update in (group, mismatched_sender, missing_secret):
+                assert session.get(TelegramUpdate, update["update_id"]) is None
+            session.get_one(CitizenAccount, second_id).blocked = True
+        assert chat.post(chat.message(text="/start")).status_code == 200
+        with sessions() as session:
+            assert len(session.scalars(select(TelegramJob)).all()) == job_count
+            assert len(session.scalars(select(Report)).all()) == 2

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_webhook_secret: SecretStr = SecretStr("")
     telegram_test_chat_ids: str = ""
+    telegram_public_access_enabled: bool = False
     draft_idle_minutes: int = Field(default=30, ge=1, le=1440)
     pilot_workflow_enabled: bool = False
     pilot_image_max_bytes: int = Field(default=DEFAULT_PILOT_IMAGE_BYTES, ge=1, le=10 * 1024 * 1024)

@@ -131,8 +131,8 @@ def register_webhook(
         raise SystemExit(
             "Set TELEGRAM_WEBHOOK_SECRET to 1–256 letters, digits, underscores, or hyphens."
         )
-    if not settings.test_chat_ids():
-        raise SystemExit("Set TELEGRAM_TEST_CHAT_IDS before registering the demo bot.")
+    if not settings.telegram_public_access_enabled and not settings.test_chat_ids():
+        raise SystemExit("Set TELEGRAM_TEST_CHAT_IDS before registering the restricted bot.")
     telegram.call(
         "setWebhook",
         {

@@ -42,6 +42,7 @@ def main() -> int:
             os.environ,
             DATABASE_URL=url, TEST_DATABASE_URL=url, SUPABASE_DATABASE_URL=url,
             ANALYTICS_DATABASE_URL="", TELEGRAM_BOT_TOKEN="", TELEGRAM_TEST_CHAT_IDS="",
+            TELEGRAM_PUBLIC_ACCESS_ENABLED="false",
             TELEGRAM_WEBHOOK_SECRET="fixture-webhook-only", GROQ_API_KEY="",
             GROQ_USAGE_ENABLED="false", GROQ_MODEL_RATES_USD="{}",
             DUPLICATE_EMBEDDINGS_ENABLED="false", REPORT_EMBEDDING_CACHE_ENABLED="false",

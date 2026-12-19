@@ -69,6 +69,7 @@ def settings(sessions):
         analytics_database_url="",
         telegram_webhook_secret=WEBHOOK_SECRET,
         telegram_test_chat_ids=str(CHAT_ID),
+        telegram_public_access_enabled=False,
     )
 
 
