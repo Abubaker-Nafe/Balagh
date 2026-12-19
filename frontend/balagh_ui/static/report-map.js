@@ -27,8 +27,11 @@ if (mapElement && mapData && window.L) {
 
   const tileButton = document.querySelector("#map-show-tiles");
   if (tileButton) {
+    const status = document.querySelector("#map-tile-status");
     tileButton.hidden = false;
     tileButton.addEventListener("click", () => {
+      tileButton.disabled = true;
+      status.textContent = status.dataset.loading;
       const attribution = document.createElement("span");
       if (data.tiles.origin === "https://tile.openstreetmap.org") {
         const license = document.createElement("a");
@@ -38,12 +41,24 @@ if (mapElement && mapData && window.L) {
       } else {
         attribution.textContent = data.tiles.attribution;
       }
-      L.tileLayer(data.tiles.url, {
+      const tiles = L.tileLayer(data.tiles.url, {
         maxZoom: 19,
         attribution: attribution.innerHTML,
         referrerPolicy: "strict-origin-when-cross-origin",
-      }).addTo(reportMap);
-      tileButton.hidden = true;
-    }, {once: true});
+      });
+      let loaded = false;
+      tiles.once("tileload", () => { loaded = true; });
+      tiles.once("load", () => {
+        if (loaded) {
+          tileButton.hidden = true;
+          status.textContent = "";
+          return;
+        }
+        reportMap.removeLayer(tiles);
+        tileButton.disabled = false;
+        status.textContent = status.dataset.unavailable;
+      });
+      tiles.addTo(reportMap);
+    });
   }
 }

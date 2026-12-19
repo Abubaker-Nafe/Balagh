@@ -207,7 +207,7 @@ def cited_excerpt(question: str, sources: list[KnowledgeSource]) -> tuple[str, K
         for line in SENTENCE_END.split(source.content):
             excerpt = line.strip()
             if (
-                16 <= len(excerpt) <= 700 and not excerpt.startswith("#")
+                16 <= len(excerpt) <= 700 and not excerpt.startswith(("#", "س:", "Q:"))
                 and requested <= evidence_terms(excerpt)
             ):
                 # Provide a quotation instead of generating a new policy claim.

@@ -20,7 +20,6 @@ from balagh.knowledge_models import (
 from balagh.knowledge_parser import MAX_FILE_BYTES, DocumentRejected, clean_text
 from balagh.knowledge_retrieval import (
     MAX_QUESTION_LENGTH,
-    cited_excerpt,
     get_source,
 )
 from balagh.models import (
@@ -47,7 +46,11 @@ from balagh.staff_agent_jobs import (
     queue_staff_agent,
     staff_agent_run,
 )
-from balagh.staff_policy import get_staff_sources, search_staff_sources
+from balagh.staff_policy import (
+    get_staff_sources,
+    search_staff_sources,
+    staff_policy_excerpt,
+)
 
 router = APIRouter(prefix="/staff/knowledge")
 public_router = APIRouter(prefix="/knowledge")
@@ -152,7 +155,8 @@ def search_sources(
         return RedirectResponse(f"/staff/knowledge/search/runs/{job_id}", status_code=303)
     sources = search_staff_sources(session, question, reviewer, request.app.state.jenin_policy_municipality)
     return templates.TemplateResponse(request, "knowledge_search.html", {
-        "reviewer": reviewer, "question": question, "sources": sources, "answer": cited_excerpt(question, sources),
+        "reviewer": reviewer, "question": question, "sources": sources,
+        "answer": staff_policy_excerpt(question, sources),
     })
 
 

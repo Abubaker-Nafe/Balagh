@@ -13,9 +13,9 @@
 {% if question or (job and job.state == "sent") %}
 <section class="panel detail-panel" aria-live="polite">
   {% if answer %}
-  <h2>Verified excerpt</h2>
+  <h2>Answer</h2>
   <blockquote dir="auto">{{ answer[0] }}</blockquote>
-  <a href="/staff/knowledge/sources/{{ answer[1].chunk_id }}" dir="auto">{{ answer[1].reference }}</a>
+  <p>Verified excerpt from <a href="/staff/knowledge/sources/{{ answer[1].chunk_id }}" dir="auto">{{ answer[1].reference }}</a></p>
   {% else %}
   <p>No verified source supports an answer to this question.</p>
   {% endif %}

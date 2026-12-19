@@ -1,5 +1,10 @@
+{% if map.tiles.url %}
+<button class="secondary-button" id="map-show-tiles" type="button" aria-controls="report-map" hidden>{{ "عرض خريطة الشوارع" if citizen_map else "Show street map" }}</button>
+<p id="map-tile-status" class="field-caption" role="status"
+   data-loading="{{ 'جارٍ تحميل خريطة الشوارع…' if citizen_map else 'Loading street map…' }}"
+   data-unavailable="{{ 'تعذر تحميل خريطة الشوارع. يمكنك المحاولة مجدداً.' if citizen_map else 'Street map could not load. You can try again.' }}"></p>
+{% else %}
+<p class="field-caption">{{ 'تظهر مواقع البلاغات. خريطة الشوارع غير متاحة.' if citizen_map else 'Report pins are available. Street map tiles require a configured provider.' }}</p>
+{% endif %}
 <div id="report-map" class="report-map" dir="ltr" role="region" aria-label="{{ 'مواقع البلاغات' if citizen_map else 'Report locations and hotspots' }}"></div>
 <script type="application/json" id="report-map-data">{{ map | tojson }}</script>
-{% if map.tiles.url %}
-<button class="secondary-button map-tiles-toggle" id="map-show-tiles" type="button" hidden>{{ "عرض خريطة الشوارع" if citizen_map else "Show street map" }}</button>
-{% endif %}

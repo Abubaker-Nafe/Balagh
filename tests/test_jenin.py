@@ -287,7 +287,7 @@ def test_telegram_answers_from_approved_uploads_and_scoped_corpus(client, chat, 
     seed_staff(sessions, role="admin", municipality="jenin")
     sign_in(client)
     assert "Active, approved public documents here are available" in client.get("/staff/knowledge").text
-    public = upload(client, title="Cedar service hours", file=txt("The Cedar office opens at nine."))
+    public = upload(client, title="Cedar service hours & access", file=txt("The Cedar office opens at nine."))
     private = upload(client, title="Internal fixture", access="internal", file=txt("The Orchid desk has a purple pass."))
     draft = upload(client, title="Inactive fixture", file=txt("The Amber counter uses a silver stamp."))
     provider = FixtureKnowledgeEmbeddings()
@@ -347,14 +347,17 @@ def test_telegram_answers_from_approved_uploads_and_scoped_corpus(client, chat, 
     with httpx.Client(transport=httpx.MockTransport(groq)) as http:
         worker = JeninAnswers("jenin", e5, GroqClient("fixture-token", http), corpus / "config" / "00_system_prompt.md")
         run("When does the Cedar office open?")
-        message = sender.deliveries[-1]["text"]
+        delivery = sender.deliveries[-1]
+        assert delivery["parse_mode"] == "HTML"
+        message = delivery["text"]
         with sessions() as session:
             chunk_ids = dict(session.execute(select(KnowledgeVersion.document_id, KnowledgeChunk.id).join(
                 KnowledgeChunk, KnowledgeChunk.version_id == KnowledgeVersion.id,
             ).where(KnowledgeVersion.status.in_(("active", "ready")))).all())
         public_chunk = chunk_ids[int(public.rsplit("/", 1)[1])]
-        assert "The Cedar office opens at nine." in message and "Cedar service hours · v1" in message
-        assert f"{links.origin}/knowledge/sources/{public_chunk}" in message
+        assert "The Cedar office opens at nine." in message and "Cedar service hours &amp; access · v1" in message
+        assert "<blockquote>" in message
+        assert f'<a href="{links.origin}/knowledge/sources/{public_chunk}">' in message
         assert client.get(f"/knowledge/sources/{public_chunk}").status_code == 200
         for forbidden in (private, draft, foreign):
             assert client.get(f"/knowledge/sources/{chunk_ids[int(forbidden.rsplit('/', 1)[1])]}").status_code == 404

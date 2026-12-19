@@ -102,6 +102,31 @@ def queue_policy_search(client):
     return response.headers["location"]
 
 
+@pytest.mark.parametrize("queued", (False, True))
+def test_staff_policy_search_cites_the_faq_answer(client, sessions, queued):
+    client.app.state.staff_agent_jobs_enabled = queued
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    question = "هل البوت يصدر رخصة؟"
+    answer = "لا؛ يشرح المتطلبات المنشورة فقط."
+    document = upload(client, title="Synthetic licence FAQ", file=(
+        "faq.md", f"## أسئلة شائعة\nس: {question}\nج: {answer}".encode(), "text/markdown",
+    ))
+    finish_indexing(sessions)
+    assert change(client, document, "activate", confirmed=True).status_code == 303
+    path = "/staff/knowledge/search"
+    response = client.post(path, data={
+        "csrf_token": csrf(client.get(path)), "question": question,
+    }, follow_redirects=False)
+    if queued:
+        assert response.status_code == 303
+        assert deliver_next(sessions, FakeTelegram(), staff_agent_jobs_enabled=True)
+        response = client.get(response.headers["location"])
+    assert response.status_code == 200
+    assert f'<blockquote dir="auto">{answer}</blockquote>' in response.text
+    assert "Synthetic licence FAQ · v1 · أسئلة شائعة" in response.text
+
+
 def test_staff_policy_job_resumes_and_rechecks_retired_sources(client, sessions):
     client.app.state.staff_agent_jobs_enabled = True
     seed_staff(sessions, role="admin")

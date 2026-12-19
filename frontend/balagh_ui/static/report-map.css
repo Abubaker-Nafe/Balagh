@@ -7,4 +7,5 @@
   background: #edf3ef;
   z-index: 0;
 }
-.map-tiles-toggle { margin-block-start: .5rem; }
+#map-show-tiles[hidden] { display: none; }
+#map-tile-status:empty { margin: 0; }

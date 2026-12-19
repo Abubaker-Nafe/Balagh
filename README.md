@@ -183,7 +183,7 @@ To create a category as Administrator, go to [Add category](http://127.0.0.1:800
 
 ### Map tiles and Analytics Agent
 
-Report pins and hotspots render with the bundled Leaflet library. To enable street tiles, set an approved OpenStreetMap-compatible `MAP_TILE_URL` with the `{z}`, `{x}`, and `{y}` placeholders and a `MAP_TILE_ATTRIBUTION` label. Clicking **Show street map** loads tiles for the visible area. [Leaflet documentation](https://leafletjs.com/download.html) · [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/)
+Report pins and hotspots render with the bundled Leaflet library. To enable street tiles, set an approved OpenStreetMap-compatible `MAP_TILE_URL` with the `{z}`, `{x}`, and `{y}` placeholders and a `MAP_TILE_ATTRIBUTION` label. Click **Show street map** above the map to load tiles for the visible area. If all visible tiles fail, the report pins stay available and the button can retry. [Leaflet documentation](https://leafletjs.com/download.html) · [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/)
 
 The Analytics Agent requires a dedicated PostgreSQL login role for the same database and schema as the app. With approved database access, provision a role with no inherited roles or write privileges and grant the column-level permissions in [analytics_db.py](backend/balagh/analytics_db.py). Store its connection URI as `ANALYTICS_DATABASE_URL` in `.env`. The Analytics page shows its setup status until the connection is configured.
 

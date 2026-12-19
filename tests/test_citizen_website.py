@@ -146,6 +146,7 @@ def test_dashboard_scope_public_history_feedback_and_reopening(client, settings,
     assert foreign_page.json() == absent_page.json() == {"detail": "Report not found."}
     path = f"/citizen/reports/{own_id}"
     detail = client.get(path)
+    assert detail.headers["Referrer-Policy"] == "same-origin"
     assert "Fixed the synthetic curb." in detail.text and "private fixture note" not in detail.text
     assert "private fixture AI review" not in detail.text
     staff_report = f"/staff/reports/{own_id}"
@@ -159,6 +160,7 @@ def test_dashboard_scope_public_history_feedback_and_reopening(client, settings,
     }).status_code == 403
     assert client.get("/staff/login").status_code == 200
     data = {"csrf_token": csrf(detail), "rating": 4, "comment": "Synthetic feedback"}
+    assert client.post(path + "/feedback", headers={"Origin": "null"}, data=data).status_code == 403
     assert client.post(path + "/feedback", headers=HEADERS, data={**data, "csrf_token": "false"}).status_code == 403
     assert client.post(f"/citizen/reports/{foreign_id}/feedback", headers=HEADERS, data=data).status_code == 404
     assert client.post(path + "/feedback", headers=HEADERS, data=data, follow_redirects=False).status_code == 303

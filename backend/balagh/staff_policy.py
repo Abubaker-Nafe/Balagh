@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -12,8 +13,41 @@ from balagh.knowledge_models import (
     KnowledgeDocument,
     KnowledgeVersion,
 )
-from balagh.knowledge_retrieval import KnowledgeSource, get_sources, retrieve
+from balagh.knowledge_retrieval import (
+    KnowledgeSource,
+    cited_excerpt,
+    evidence_terms,
+    get_sources,
+    retrieve,
+)
 from balagh.models import StaffUser
+
+FAQ_PAIR = re.compile(
+    r"^(?:س|Q):[ \t]*([^\n]+)\n(?:ج|A):[ \t]*(.+?)(?=\n[ \t]*\n|\n(?:س|Q):|\Z)",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def staff_policy_excerpt(question: str, sources: list[KnowledgeSource]) -> tuple[str, KnowledgeSource] | None:
+    requested = evidence_terms(question)
+    if not requested:
+        return None
+    for source in sources:
+        for prompt, answer in FAQ_PAIR.findall(source.content):
+            excerpt = answer.strip()
+            if requested == evidence_terms(prompt) and 16 <= len(excerpt) <= 700:
+                return excerpt, source
+    if answer := cited_excerpt(question, sources):
+        return answer
+    for source in sources:
+        for paragraph in re.split(r"\n\s*\n", source.content):
+            excerpt = paragraph.strip()
+            if (
+                16 <= len(excerpt) <= 700 and not excerpt.startswith(("#", "س:", "Q:"))
+                and requested <= evidence_terms(excerpt)
+            ):
+                return excerpt, source
+    return None
 
 
 def get_staff_sources(

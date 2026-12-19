@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from html import escape
 from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
@@ -136,7 +137,10 @@ def public_answer_payload(
     keyboard = list(MAIN_MENU)
     if match:
         excerpt, source = match
-        message = f"من وثائق البلدية المنشورة:\n«{excerpt}»\n\nالمصدر: {source.reference}"
+        message = (
+            f"<b>من وثائق البلدية المنشورة:</b>\n<blockquote>{escape(excerpt)}</blockquote>\n"
+            f"<b>المصدر:</b> {escape(source.reference)}"
+        )
         if public_base_url:
             keyboard.insert(0, [{
                 "text": "عرض المصدر", "url": f"{public_base_url}/knowledge/sources/{source.chunk_id}",
@@ -144,4 +148,5 @@ def public_answer_payload(
     return {
         "chat_id": payload["chat_id"], "text": message,
         "reply_markup": {"inline_keyboard": keyboard},
+        **({"parse_mode": "HTML"} if match else {}),
     }

@@ -18,12 +18,12 @@ from balagh.analytics_db import AnalyticsReader, AnalyticsUnavailable
 from balagh.jenin_embeddings import E5_VERSION, JeninEmbeddings
 from balagh.jenin_retrieval import query_vector
 from balagh.jobs import Claim, JobError
-from balagh.knowledge_retrieval import MAX_QUESTION_LENGTH, VectorLookup, cited_excerpt
+from balagh.knowledge_retrieval import MAX_QUESTION_LENGTH, VectorLookup
 from balagh.management import ReportFilters
 from balagh.models import StaffUser, TelegramJob
 from balagh.municipal_ai import municipal_ai_features
 from balagh.permissions import staff_can
-from balagh.staff_policy import search_staff_sources
+from balagh.staff_policy import search_staff_sources, staff_policy_excerpt
 from balagh.triage.embeddings import EmbeddingUnavailable
 
 StaffAgentKind = Literal["staff_policy", "staff_analytics"]
@@ -127,7 +127,7 @@ def run_policy_search(
         else:
             lookup = "used"
     sources = search_staff_sources(session, question, staff, jenin_municipality, vector=vector)
-    answer = cited_excerpt(question, sources)
+    answer = staff_policy_excerpt(question, sources)
     return PolicySearchResult(
         sources=[source.chunk_id for source in sources],
         cited_source=answer[1].chunk_id if answer else None,

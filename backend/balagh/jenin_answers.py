@@ -2,6 +2,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from html import escape
 from itertools import zip_longest
 from pathlib import Path
 from typing import Literal
@@ -135,24 +136,26 @@ def answer_text(selection: AnswerSelection, sources: list[JeninSource]) -> str:
         return NO_PUBLIC_SOURCE
     relevant = {source.chunk_id: source for source in sources}
     snippets = []
+    visible_length = len("من المصادر البلدية المنشورة:\n\n")
     for citation in selection.citations:
         source = relevant.get(citation.chunk_id)
         excerpts = checked_excerpts(source) if source else []
         if citation.excerpt >= len(excerpts):
             return NO_PUBLIC_SOURCE
-        snippet = (
-            f"«{excerpts[citation.excerpt]}»\nالمصدر: {source.source} · "
-            f"{source.document} · v{source.version} · {source.breadcrumb[-1]}"
-        )
-        snippets.append(f"{snippet}\n{source.url}" if source.url else snippet)
-    reply = "من المصادر البلدية المنشورة:\n\n" + "\n\n".join(snippets)
-    return reply if len(reply) <= 3900 else NO_PUBLIC_SOURCE
+        excerpt = excerpts[citation.excerpt]
+        reference = f"{source.source} · {source.document} · v{source.version} · {source.breadcrumb[-1]}"
+        visible_length += len(f"{excerpt}\nالمصدر: {reference}\n\n")
+        link = f'<a href="{escape(source.url)}">{escape(reference)}</a>' if source.url else escape(reference)
+        snippets.append(f"<blockquote>{escape(excerpt)}</blockquote>\n<b>المصدر:</b> {link}")
+    reply = "<b>من المصادر البلدية المنشورة:</b>\n\n" + "\n\n".join(snippets)
+    return reply if visible_length <= 3900 else NO_PUBLIC_SOURCE
 
 
-def telegram_payload(claim: Claim, message: str) -> dict:
+def telegram_payload(claim: Claim, message: str, *, formatted: bool = False) -> dict:
     return {
         "chat_id": claim.payload["chat_id"], "text": message,
         "reply_markup": {"inline_keyboard": MAIN_MENU},
+        **({"parse_mode": "HTML"} if formatted else {}),
     }
 
 
@@ -278,4 +281,5 @@ class JeninAnswers:
             features = municipal_ai_features(session, self.municipality, use_municipal_settings)
             cited_ids = [citation.chunk_id for citation in answer.selection.citations]
             sources = self._sources(session, cited_ids, public_base_url) if features.public_policy_answers else []
-            return telegram_payload(claim, answer_text(answer.selection, sources))
+            message = answer_text(answer.selection, sources)
+            return telegram_payload(claim, message, formatted=message != NO_PUBLIC_SOURCE)

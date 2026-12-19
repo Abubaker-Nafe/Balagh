@@ -161,7 +161,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         elif path.startswith(("/citizen", "/knowledge/")) or path == "/api/v1/auth/website-exchange":
             response.headers["Cache-Control"] = "no-store"
-            response.headers["Referrer-Policy"] = "no-referrer"
+            # Signed-in pages submit forms that must carry the same-origin Origin header.
+            response.headers["Referrer-Policy"] = "same-origin" if path.startswith("/citizen/") else "no-referrer"
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
             )
