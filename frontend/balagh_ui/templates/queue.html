@@ -31,6 +31,7 @@
 <script type="module" src="/static/head-queue.js"></script>
 {% endif %}
 
+<div class="queue-filters">
 {% if has_waiting or can_verify %}
 <nav class="category-filter" aria-label="Queue views">
   <a href="/staff"{% if not queue_view %} aria-current="page"{% endif %}>Active reports</a>
@@ -47,8 +48,9 @@
   {% endfor %}
 </nav>
 {% endif %}
+</div>
 
-<div class="category-grid">
+<div class="report-queue-grid{% if cards|length == 1 %} single-category{% endif %}">
   {% for card in cards %}
   <section class="panel category-card" id="{{ card.code }}" aria-labelledby="{{ card.code }}-heading">
     <header class="category-header category-{{ card.code }}">
@@ -65,7 +67,7 @@
       </div>
     </header>
     {% if card.reports %}
-    <ul class="category-reports">
+    <ul class="category-reports report-list">
       {% for report, department in card.reports %}
       <li class="queue-report">
         <div class="queue-report-heading">
@@ -104,4 +106,5 @@
   {% if next_page %}<a href="{{ next_page }}">Next page</a>{% endif %}
 </nav>
 {% endif %}
+<script type="module" src="/static/report-queue-layout.js"></script>
 {% endblock %}

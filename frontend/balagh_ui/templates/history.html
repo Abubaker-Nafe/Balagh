@@ -42,7 +42,7 @@
 <section class="panel history-results" aria-labelledby="history-results-title">
   <h2 id="history-results-title">{{ reports|length }} {{ "report" if reports|length == 1 else "reports" }}</h2>
   {% if reports %}
-  <ul class="category-reports">
+  <ul class="category-reports report-list">
     {% for report, department in reports %}
     <li class="queue-report">
       <div class="queue-report-heading">

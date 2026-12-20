@@ -22,7 +22,7 @@ from balagh.knowledge_models import (
     KnowledgeVersion,
 )
 from balagh.knowledge_parser import SourceSection
-from balagh.knowledge_retrieval import retrieve
+from balagh.knowledge_retrieval import KnowledgeSource, retrieve
 from balagh.knowledge_telegram import (
     ANSWER_RESULT,
     NO_PUBLIC_SOURCE,
@@ -38,6 +38,7 @@ from balagh.models import (
     TelegramJob,
 )
 from balagh.staff_agent_jobs import STAFF_AGENT_KINDS
+from balagh.staff_policy import staff_policy_excerpt
 from balagh.telegram import TelegramError
 from balagh.triage.embeddings import EmbeddingUnavailable
 from balagh.worker import MAX_ATTEMPTS, claim_next, deliver_next
@@ -125,6 +126,59 @@ def test_staff_policy_search_cites_the_faq_answer(client, sessions, queued):
     assert response.status_code == 200
     assert f'<blockquote dir="auto">{answer}</blockquote>' in response.text
     assert "Synthetic licence FAQ · v1 · أسئلة شائعة" in response.text
+
+
+@pytest.mark.parametrize("queued", (False, True))
+def test_staff_policy_search_answers_a_section_grounded_question_and_abstains_on_missing_detail(
+    client, sessions, queued,
+):
+    client.app.state.staff_agent_jobs_enabled = queued
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    excerpt = "The Cedar office welcomes visitors from 09:00 until 14:00 on weekdays."
+    document = upload(client, title="Cedar Office", file=(
+        "hours.md", f"## Opening hours\n{excerpt}".encode(), "text/markdown",
+    ))
+    finish_indexing(sessions)
+    assert change(client, document, "activate", confirmed=True).status_code == 303
+    path = "/staff/knowledge/search"
+
+    def ask(question):
+        response = client.post(path, data={
+            "csrf_token": csrf(client.get(path)), "question": question,
+        }, follow_redirects=False)
+        if queued:
+            assert response.status_code == 303
+            run = response.headers["location"]
+            pending = client.get(run)
+            assert question in pending.text and 'data-state="pending"' in pending.text
+            assert "No verified source supports an answer" not in pending.text
+            assert deliver_next(sessions, FakeTelegram(), staff_agent_jobs_enabled=True)
+            response = client.get(run)
+            with sessions() as session:
+                job = session.get_one(TelegramJob, int(run.rsplit("/", 1)[1]))
+                assert "input" not in job.payload
+        return response
+
+    supported = ask("What are the Cedar office opening hours?")
+    assert supported.status_code == 200
+    assert f'<blockquote dir="auto">{excerpt}</blockquote>' in supported.text
+    assert "Verified excerpt from" in supported.text and "Cedar Office · v1 · Opening hours" in supported.text
+    assert "Matching sources" in supported.text
+    unsupported = ask("What are the Cedar office opening hours on Saturday?")
+    assert unsupported.status_code == 200
+    assert "No verified source supports an answer" in unsupported.text
+    assert "Matching sources" in unsupported.text and "Verified excerpt from" not in unsupported.text
+
+
+def test_staff_policy_locator_question_uses_approved_section_context():
+    source = KnowledgeSource(
+        1, 1, "بلدية جنين ونطاق بلاغ", 2, "public", "المشاريع والإعلانات", None,
+        "يعرض الموقع أقسام المشاريع المنجزة وقيد التنفيذ والمستقبلية والإعلانات والتقارير. "
+        "تحقق من تاريخ كل خبر وحالته؛ لا تستنتج موعد إنجاز غير منشور.",
+    )
+    assert staff_policy_excerpt("أين أجد مشاريع وإعلانات بلدية جنين؟", [source]) == (source.content, source)
+    assert staff_policy_excerpt("كم رسوم المشاريع في بلدية جنين؟", [source]) is None
 
 
 def test_staff_policy_job_resumes_and_rechecks_retired_sources(client, sessions):

@@ -1,0 +1,41 @@
+{% set state = job.state if job else 'sent' if question else 'idle' %}
+<section id="policy-search-result" class="panel detail-panel policy-result" data-state="{{ state }}"
+         {% if job %}data-run-url="{{ request.url.path }}"{% endif %} aria-live="polite"{% if state == 'idle' %} hidden{% endif %}>
+  {% if state in ('pending', 'sending') %}
+  <div class="policy-search-status" role="status">
+    <span class="policy-spinner" aria-hidden="true"></span>
+    <div><strong>{{ 'Queued' if state == 'pending' else 'Searching policies' }}</strong>
+      <p>Waiting for the Worker to finish. The answer will appear here.</p></div>
+  </div>
+  <noscript><p><a href="{{ request.url.path }}">Refresh result</a></p></noscript>
+  {% elif state == 'failed' %}
+  <h2>Run failed</h2>
+  <p class="form-error" role="alert">{{ job.last_error or 'The policy search could not be completed.' }}</p>
+  <p>Try searching again when the issue is resolved.</p>
+  {% elif state == 'sent' %}
+  <h2>Answer</h2>
+  {% if answer %}
+  <div class="policy-answer">
+    <blockquote dir="auto">{{ answer[0] }}</blockquote>
+    <p class="policy-citation">Verified excerpt from <a href="/staff/knowledge/sources/{{ answer[1].chunk_id }}" dir="auto">{{ answer[1].reference }}</a></p>
+  </div>
+  {% else %}
+  <p class="policy-no-answer" role="status">No verified source supports an answer to this question.</p>
+  {% endif %}
+  {% if sources %}
+  <h2 class="policy-matches-title">Matching sources</h2>
+  <ul class="record-list policy-source-list">
+    {% for source in sources %}
+    <li><div class="section-heading">
+      <a class="report-link" href="/staff/knowledge/sources/{{ source.chunk_id }}" dir="auto">{{ source.reference }}</a>
+      <span class="status-chip {{ 'status-pending' if source.scope == 'internal' else 'status-sent' }}">{{ source.scope|capitalize }}</span>
+    </div></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% endif %}
+  {% if job %}
+  <p class="field-caption policy-job-meta">{{ job.payload.provider }}{% if job.payload.model %} · {{ job.payload.model }}{% endif %} · {{ job.attempts }} {{ 'attempt' if job.attempts == 1 else 'attempts' }}</p>
+  {% if job.payload.get('result', {}).get('vector_lookup') == 'unavailable' %}<p class="field-caption">Text matching completed after local embedding failed.</p>{% endif %}
+  {% endif %}
+</section>

@@ -11,41 +11,10 @@
     <h1>{{ report.reference }}</h1>
     <span class="category-chip category-{{ report.category }}">{{ category_name }}</span>
     {{ report_status_tag(report.status) }}
-    {% if staff_can(reviewer, "view_workload") %}
-    <div class="page-actions"><a class="secondary-button" href="/staff/reports/{{ report.id }}/summary.pdf">Download report PDF</a></div>
-    {% endif %}
   </div>
 </header>
 
-<dl class="report-overview panel" aria-label="Current report status">
-  <div>
-    <dt>Official department</dt>
-    <dd{% if not report.department_id %} class="department-open"{% endif %}>{{ department_names.get(report.department_id, "Unassigned") }}</dd>
-    {% if not report.department_id and report.provisional_department_id %}
-    <dd class="field-caption">Provisional: {{ department_names[report.provisional_department_id] }}</dd>
-    {% endif %}
-  </div>
-  <div>
-    <dt>Official priority</dt>
-    <dd>{{ priority_tag(report.priority) }}</dd>
-  </div>
-  <div>
-    <dt>Received</dt>
-    <dd>
-      <time class="report-datetime" datetime="{{ report.created_at.isoformat() }}">
-        <span>{{ report.created_at.strftime("%d %b %Y") }}</span>
-        <span>{{ report.created_at.strftime("%H:%M %Z") }}</span>
-      </time>
-    </dd>
-  </div>
-  <div>
-    <dt>Telegram receipt</dt>
-    <dd><span class="status-chip status-{{ receipt or 'unavailable' }}">{{ receipt|capitalize if receipt else "Unavailable" }}</span></dd>
-    {% if staff_can(reviewer, 'administer') %}<dd><a href="/staff/notifications?report_id={{ report.id }}">View deliveries</a></dd>{% endif %}
-  </div>
-</dl>
-
-<nav class="report-nav" aria-label="Report sections">
+<nav class="report-nav report-section-nav" aria-label="Report sections">
   <a href="#report-details">Report</a>
   <a href="#status">Status</a>
   {% if photos or media_jobs %}<a href="#evidence">Evidence</a>{% endif %}
@@ -56,11 +25,40 @@
   {% if staff_can(reviewer, "route") and (not report.pilot_workflow or report.status in ("submitted", "under_review")) %}<a href="#routing">Routing</a>{% endif %}
   {% if assignees and (report.status == "accepted" if report.pilot_workflow else report.status != "closed") %}<a href="#assignment">Assignment</a>{% endif %}
   {% if staff_can(reviewer, "audit") %}<a href="#audit">Audit</a>{% endif %}
+  {% if staff_can(reviewer, "view_workload") %}<a class="report-pdf-link" href="/staff/reports/{{ report.id }}/summary.pdf">Download report PDF</a>{% endif %}
 </nav>
 
-<div class="report-grid report-top-grid">
+<div class="report-grid report-layout">
+  <div class="report-main" id="report-main">
     <section id="report-details" class="panel detail-panel report-details" aria-labelledby="report-details-title">
       <h2 id="report-details-title">Submitted report</h2>
+      <dl class="report-overview report-facts" aria-label="Current report status">
+        <div>
+          <dt>Official department</dt>
+          <dd{% if not report.department_id %} class="department-open"{% endif %}>{{ department_names.get(report.department_id, "Unassigned") }}</dd>
+          {% if not report.department_id and report.provisional_department_id %}
+          <dd class="field-caption">Provisional: {{ department_names[report.provisional_department_id] }}</dd>
+          {% endif %}
+        </div>
+        <div>
+          <dt>Official priority</dt>
+          <dd>{{ priority_tag(report.priority) }}</dd>
+        </div>
+        <div>
+          <dt>Received</dt>
+          <dd>
+            <time class="report-datetime" datetime="{{ report.created_at.isoformat() }}">
+              <span>{{ report.created_at.strftime("%d %b %Y") }}</span>
+              <span>{{ report.created_at.strftime("%H:%M %Z") }}</span>
+            </time>
+          </dd>
+        </div>
+        <div>
+          <dt>Telegram receipt</dt>
+          <dd><span class="status-chip status-{{ receipt or 'unavailable' }}">{{ receipt|capitalize if receipt else "Unavailable" }}</span></dd>
+          {% if staff_can(reviewer, 'administer') %}<dd><a href="/staff/notifications?report_id={{ report.id }}">View deliveries</a></dd>{% endif %}
+        </div>
+      </dl>
       <p class="field-caption">{{ "Confirmed voice transcript" if input_provenance.method == "voice" else "Confirmed description" }}</p>
       <p class="description" dir="auto">{{ report.description }}</p>
       <dl class="report-meta">
@@ -90,7 +88,7 @@
         {% endif %}
       </dl>
     </section>
-  <div class="report-sidebar">
+    <div class="report-primary-actions" id="report-primary-actions">
     <section id="status" class="panel detail-panel" aria-labelledby="status-title">
       <h2 id="status-title">Report status</h2>
       {% if report.pilot_workflow %}
@@ -247,10 +245,7 @@
     </section>
     {% endif %}
 
-  </div>
-</div>
-<div class="report-grid report-lower-grid">
-  <div class="report-main">
+    </div>
     {% if photos or media_jobs %}
     <section id="evidence" class="panel detail-panel" aria-labelledby="evidence-title">
       <h2 id="evidence-title">Submitted evidence</h2>
@@ -356,7 +351,7 @@
     </section>
     {% endif %}
   </div>
-  <div class="report-sidebar">
+  <div class="report-sidebar" id="report-action-column">
     {% if staff_can(reviewer, "route") and (not report.pilot_workflow or report.status in ("submitted", "under_review")) %}
     <section id="routing" class="panel detail-panel" aria-labelledby="routing-title">
       <h2 id="routing-title">Manual routing</h2>
@@ -446,4 +441,5 @@
     {% endif %}
   </div>
 </div>
+<script type="module" src="/static/report-layout.js"></script>
 {% endblock %}

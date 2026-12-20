@@ -166,6 +166,10 @@ def policy_search_run(request: Request, session: DatabaseSession, reviewer: Page
     job = staff_agent_run(session, reviewer, "staff_policy", job_id)
     sources = []
     answer = None
+    saved_request = job.payload.get("input")
+    question = saved_request.get("question") if isinstance(saved_request, dict) else None
+    if not isinstance(question, str):
+        question = None
     if job.state == "sent":
         result = PolicySearchResult.model_validate(job.payload["result"])
         sources = get_staff_sources(session, result.sources, reviewer, request.app.state.jenin_policy_municipality)
@@ -174,7 +178,7 @@ def policy_search_run(request: Request, session: DatabaseSession, reviewer: Page
                 answer = (result.excerpt, source)
                 break
     return templates.TemplateResponse(request, "knowledge_search.html", {
-        "reviewer": reviewer, "job": job, "sources": sources, "answer": answer,
+        "reviewer": reviewer, "job": job, "question": question, "sources": sources, "answer": answer,
     })
 
 
