@@ -9,3 +9,9 @@
 }
 #map-show-tiles[hidden] { display: none; }
 #map-tile-status:empty { margin: 0; }
+
+#report-map .leaflet-control-zoom a { width: 2.75rem; height: 2.75rem; line-height: 2.75rem; }
+.leaflet-popup-content { overflow-wrap: anywhere; }
+@media (max-width: 43rem) {
+  .report-map { min-height: 18rem; height: 45vh; }
+}

@@ -10,6 +10,7 @@
 <p class="field-caption">Synchronize this document from the local worker after editing the Jenin corpus.</p>
 {% else %}
 <section class="panel detail-panel">
+  <h2>Upload new version</h2>
   <form method="post" action="/staff/knowledge/{{ document.id }}/versions" enctype="multipart/form-data">
     <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
     <div class="form-field">
@@ -45,7 +46,7 @@
     <p><a href="/staff/knowledge/{{ document.id }}/versions/{{ version.number }}">Review extracted text</a></p>
     {% endif %}
     {% if version.status in ("ready", "active", "retired", "failed") %}
-    <form method="post" action="/staff/knowledge/{{ document.id }}/actions">
+    <form class="action-group version-actions" method="post" action="/staff/knowledge/{{ document.id }}/actions">
       <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
       <input type="hidden" name="active_number" value="{{ active_number }}">
       <input type="hidden" name="version_number" value="{{ version.number }}">
@@ -58,7 +59,7 @@
         <button class="primary-button" name="action" value="activate">Activate version</button>
       </fieldset>
       {% elif version.status == "active" %}
-      <button class="secondary-button" name="action" value="deactivate">Deactivate version</button>
+      <button class="danger-button" name="action" value="deactivate">Deactivate version</button>
       {% endif %}
       {% if not corpus_version %}<button class="secondary-button" name="action" value="reindex">Re-index as new version</button>{% endif %}
     </form>
@@ -66,12 +67,13 @@
   </section>
   {% endfor %}
 </div>
-<section class="panel detail-panel">
+<section class="panel detail-panel danger-panel">
+  <h2>Delete document</h2>
   <form method="post" action="/staff/knowledge/{{ document.id }}/actions">
     <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
     <input type="hidden" name="active_number" value="{{ active_number }}">
     <p><label><input name="confirmed" type="checkbox" value="true" required> Permanently remove all versions and their searchable content.</label></p>
-    <button class="secondary-button" name="action" value="delete">Delete document</button>
+    <button class="danger-button" name="action" value="delete">Delete document</button>
   </form>
 </section>
 {% endblock %}

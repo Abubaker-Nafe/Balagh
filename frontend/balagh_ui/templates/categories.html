@@ -26,7 +26,7 @@
   <div class="form-field"><label>Review target (hours) <input name="review_hours" type="number" min="1" max="8760" value="{{ entry.review_hours if entry else 48 }}" required></label></div>
   <div class="form-field"><label>Resolution target (hours) <input name="resolution_hours" type="number" min="1" max="8760" value="{{ entry.resolution_hours if entry else 168 }}" required></label></div>
   <p><label><input type="checkbox" name="resolution_evidence_required" value="true"{% if entry and entry.resolution_evidence_required %} checked{% endif %}> Require before and after photos for resolution</label></p>
-  <button class="secondary-button" type="submit">{{ 'Save category' if entry else 'Add category' }}</button>
+  <button class="{{ 'secondary-button' if entry else 'primary-button' }}" type="submit">{{ 'Save category' if entry else 'Add category' }}</button>
 </form>
 {% endmacro %}
 
@@ -42,7 +42,7 @@
   </section>
   {% for entry in categories %}
   <section class="panel detail-panel">
-    <h2>{{ entry.name }}</h2>
+    <div class="section-heading"><h2>{{ entry.name }}</h2><span class="status-chip status-{{ 'sent' if entry.active else 'unavailable' }}">{{ "Active" if entry.active else "Inactive" }}</span></div>
     {{ category_form(entry) }}
   </section>
   {% endfor %}

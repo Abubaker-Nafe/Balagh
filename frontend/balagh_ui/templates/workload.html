@@ -47,7 +47,7 @@
     </div>
     {% endif %}
   </div>
-  <button class="primary-button" type="submit">Apply filters</button>
+  <div class="history-filter-actions"><button class="primary-button" type="submit">Apply filters</button></div>
 </form>
 <nav class="report-nav" aria-label="Reporting periods and exports">
   <a href="/staff/workload?{{ week }}">This week</a>
@@ -83,7 +83,7 @@
 <section class="panel detail-panel" aria-label="Workload by department and employee">
   <h2>Current workload</h2>
   {% if rows %}
-  <div class="workload-table">
+  <div class="workload-table" tabindex="0" role="region" aria-label="Current workload">
     <table>
       <thead><tr><th scope="col">Department</th><th scope="col">Assigned to</th><th scope="col">Active</th><th scope="col">Waiting for information</th><th scope="col">Overdue</th></tr></thead>
       <tbody>
@@ -124,7 +124,7 @@
   <p class="field-caption">Applied {{ compliance(processing.applied, decision_total) }} · Dismissed {{ compliance(processing.dismissed, decision_total) }}</p>
   {% endif %}
   {% if processing.stages %}
-  <div class="workload-table">
+  <div class="workload-table" tabindex="0" role="region" aria-label="AI processing stages">
     <table><thead><tr><th scope="col">Stage</th><th scope="col">Runs</th><th scope="col">Pending</th><th scope="col">Failed</th><th scope="col">Average measured duration</th></tr></thead>
     <tbody>{% for stage in processing.stages %}
       <tr><td>{{ stage.label }}</td><td>{{ stage.runs }}</td><td>{{ stage.pending }}</td><td>{{ compliance(stage.failed, stage.runs) }}</td><td>{{ "%.2f s"|format(stage.average_seconds) if stage.average_seconds is not none else 'Unavailable' }}</td></tr>
@@ -136,7 +136,7 @@
 {% if volume %}
 <section class="panel detail-panel">
   <h2>Reports by department, category and status</h2>
-  <div class="workload-table">
+  <div class="workload-table" tabindex="0" role="region" aria-label="Report volume">
     <table>
       <thead><tr><th scope="col">Department</th><th scope="col">Category</th><th scope="col">Status</th><th scope="col">Reports</th></tr></thead>
       <tbody>

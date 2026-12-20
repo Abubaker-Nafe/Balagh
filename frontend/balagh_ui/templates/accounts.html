@@ -32,13 +32,13 @@
   </section>
   <section class="panel detail-panel">
     <h2>Municipal staff</h2>
-    <ul class="history">
+    <ul class="record-list">
       {% for user in users %}
       <li>
         <strong>{{ user.username }}</strong>
-        <p>{{ user.role|capitalize }} · {{ "Active" if user.active else "Inactive" }}</p>
+        <div class="section-heading"><span class="field-caption">{{ user.role|capitalize }}</span><span class="status-chip status-{{ 'sent' if user.active else 'unavailable' }}">{{ "Active" if user.active else "Inactive" }}</span></div>
         {% if user.id != reviewer.id and user.role != "reviewer" %}
-        <details>
+        <details class="edit-suggestion">
           <summary>Edit access</summary>
           <form method="post" action="/staff/accounts/{{ user.id }}">
             <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">

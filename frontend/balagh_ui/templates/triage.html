@@ -24,7 +24,7 @@
 {% elif kind in triage.reviewable_fields %}
 <form class="triage-actions" action="/staff/reports/{{ report.id }}/triage/{{ triage.analysis.job_id }}/suggestions/{{ kind }}" method="post">
   {{ review_fields(report.version, request.session.csrf_token) }}
-  {% if may_apply %}<button class="secondary-button" name="decision" value="apply" type="submit">Apply {{ kind }}</button>{% endif %}
+  {% if may_apply %}<button class="primary-button" name="decision" value="apply" type="submit">Apply {{ kind }}</button>{% endif %}
   <button class="quiet-button" name="decision" value="dismiss" type="submit">Dismiss {{ kind }}</button>
 </form>
 {% endif %}
@@ -247,7 +247,7 @@
       <form class="triage-actions" action="/staff/reports/{{ report.id }}/triage/{{ triage.analysis.job_id }}/duplicates/{{ match.id }}" method="post">
         {{ review_fields(report.version, request.session.csrf_token) }}
         {% if not report.pilot_workflow or report.status == "under_review" %}
-        <button name="outcome" value="linked" class="secondary-button" type="submit">{{ "Link and close duplicate" if report.pilot_workflow else "Link as same incident" }}</button>
+        <button name="outcome" value="linked" class="{{ 'danger-button' if report.pilot_workflow else 'secondary-button' }}" type="submit">{{ "Link and close duplicate" if report.pilot_workflow else "Link as same incident" }}</button>
         {% endif %}
         <button name="outcome" value="dismissed" class="quiet-button" type="submit">Dismiss candidate</button>
       </form>

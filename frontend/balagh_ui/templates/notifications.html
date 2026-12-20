@@ -5,7 +5,7 @@
   {% if report_id %}<a class="back-link" href="/staff/reports/{{ report_id }}">← BLG-{{ "%06d"|format(report_id) }}</a>{% endif %}
   <h1>Report notifications</h1>
 </header>
-<dl class="report-overview panel" aria-label="Report notification delivery health">
+<dl class="report-overview panel health-metrics" aria-label="Report notification delivery health">
   <div><dt>Pending now</dt><dd>{{ delivery_counts.get('pending', 0) }}</dd></div>
   <div><dt>Sending now</dt><dd>{{ delivery_counts.get('sending', 0) }}</dd></div>
   <div><dt>Failed in the past 7 days</dt><dd>{{ delivery_counts.get('failed', 0) }}</dd></div>
@@ -21,7 +21,7 @@
 </dl>
 <p class="field-caption">The rate uses the current outcomes of completed report notifications with a delivery attempt in the past 7 days.</p>
 {% if queue_health %}
-<dl class="report-overview panel" aria-label="Worker and municipal queue health">
+<dl class="report-overview panel worker-metrics" aria-label="Worker and municipal queue health">
   <div>
     <dt>Last worker check-in</dt>
     {% if queue_health.check_in_overdue %}
@@ -50,32 +50,52 @@
   <a href="/staff/notifications?view=recovery{{ report_filter }}"{% if view == 'recovery' %} aria-current="page"{% endif %}>Failures and retries</a>
 </nav>
 <section class="panel detail-panel">
+  <h2>{{ "Failures and retries" if view == "recovery" else "Delivery history" }}</h2>
   {% if rows %}
-  <ul class="history">
+  <ul class="delivery-list">
     {% for job, related_id, label in rows %}
-    <li>
-      <a href="/staff/reports/{{ related_id }}">BLG-{{ "%06d"|format(related_id) }}</a> · {{ label }}
-      <span class="status-chip status-{{ job.state }}">{{ job.state|capitalize }}</span>
-      <p>{{ job.attempts }} delivery {{ 'attempt' if job.attempts == 1 else 'attempts' }}{% if job.sent_at %} · {{ job.sent_at.strftime("%d %b %Y, %H:%M %Z") }}{% endif %}</p>
+    <li class="delivery-card{% if job.state == 'failed' %} delivery-failed{% endif %}">
+      <div class="delivery-heading">
+        <div class="delivery-identity">
+          <a class="report-link" href="/staff/reports/{{ related_id }}">BLG-{{ "%06d"|format(related_id) }}</a>
+          <h3>{{ label }}</h3>
+        </div>
+        <span class="status-chip status-{{ job.state }}">{{ job.state|capitalize }}</span>
+      </div>
+      <div class="delivery-summary">
+        <p>{{ job.attempts }} delivery {{ 'attempt' if job.attempts == 1 else 'attempts' }}</p>
+        {% if job.sent_at %}
+        <p>Sent <time datetime="{{ job.sent_at.isoformat() }}">{{ job.sent_at.strftime("%d %b %Y, %H:%M %Z") }}</time></p>
+        {% elif job.state == "pending" %}
+        <p>Scheduled <time datetime="{{ job.run_at.isoformat() }}">{{ job.run_at.strftime("%d %b %Y, %H:%M %Z") }}</time></p>
+        {% elif history.get(job.id) %}
+        {% set last_attempt = history[job.id][-1] %}
+        <p>Last attempt <time datetime="{{ last_attempt.recorded_at.isoformat() }}">{{ last_attempt.recorded_at.strftime("%d %b %Y, %H:%M %Z") }}</time></p>
+        {% endif %}
+      </div>
+      {% if job.last_error and job.state in ("failed", "pending") %}<p class="delivery-error">{{ job.last_error }}</p>{% endif %}
       {% if history.get(job.id) %}
-      <ol>
-        {% for attempt in history[job.id] %}
-        <li>{{ attempt.outcome|replace("_", " ")|capitalize }} · {{ attempt.recorded_at.strftime("%d %b %Y, %H:%M %Z") }}</li>
-        {% endfor %}
-      </ol>
+      <details class="delivery-attempts"{% if job.state == "failed" %} open{% endif %}>
+        <summary>Delivery attempts ({{ history[job.id]|length }})</summary>
+        <ol>
+          {% for attempt in history[job.id] %}
+          <li><strong>{{ attempt.outcome|replace("_", " ")|capitalize }}</strong><time datetime="{{ attempt.recorded_at.isoformat() }}">{{ attempt.recorded_at.strftime("%d %b %Y, %H:%M %Z") }}</time></li>
+          {% endfor %}
+        </ol>
+      </details>
       {% endif %}
       {% if job.state == "failed" %}
-      <form method="post" action="/staff/notifications/{{ job.id }}/retry">
+      <form class="action-group" method="post" action="/staff/notifications/{{ job.id }}/retry">
         <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
         <input type="hidden" name="attempts" value="{{ job.attempts }}">
-        <button class="secondary-button" type="submit">Retry notification</button>
+        <button class="primary-button" type="submit">Retry notification</button>
       </form>
       {% endif %}
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <p>{{ 'No failed or manually retried report notifications.' if view == 'recovery' else 'No report notifications yet.' }}</p>
+  <p class="section-message">{{ 'No failed or manually retried report notifications.' if view == 'recovery' else 'No report notifications yet.' }}</p>
   {% endif %}
 </section>
 {% endblock %}

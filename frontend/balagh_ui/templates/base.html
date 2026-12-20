@@ -10,6 +10,22 @@
 {% macro report_status_tag(status) -%}
 <span class="status-chip report-status-{{ status }}">{{ report_status_labels[status] }}</span>
 {%- endmacro %}
+{% macro queue_fields(report, department, include_due=false) -%}
+<dl class="queue-report-fields">
+  <div>
+    <dt>{{ "Provisional department" if department and report.department_id is none else "Official department" }}</dt>
+    <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
+  </div>
+  <div><dt>Official priority</dt><dd>{{ priority_tag(report.priority) }}</dd></div>
+  {% if include_due and (report.information_due_at or report.operational_due_at) %}
+  {% set due = report.information_due_at or report.operational_due_at %}
+  <div class="queue-deadline">
+    <dt>{{ "Reply due" if report.information_due_at else "Review due" if report.status in ("submitted", "under_review") else "Resolution due" }}</dt>
+    <dd><time datetime="{{ due.isoformat() }}">{{ due.strftime("%d %b %Y, %H:%M %Z") }}</time></dd>
+  </div>
+  {% endif %}
+</dl>
+{%- endmacro %}
 {% macro review_fields(version, csrf_token) -%}
 <input name="csrf_token" type="hidden" value="{{ csrf_token }}">
 <input name="version" type="hidden" value="{{ version }}">
@@ -20,7 +36,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Balagh{% endblock %}</title>
-  <link rel="stylesheet" href="/static/staff.css?v=8">
+  <link rel="stylesheet" href="/static/staff.css?v=9">
   {% block extra_head %}{% endblock %}
 </head>
 <body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
@@ -29,55 +45,70 @@
   <header class="workspace-bar">
     <div class="workspace-header">
       {{ brand('/staff') }}
-      <nav class="workspace-nav" aria-label="Staff navigation">
-        <a href="/staff"{% if request.url.path == '/staff' %} aria-current="page"{% endif %}>
-          <span class="queue-icon" aria-hidden="true"></span>
-          Report queue
-        </a>
-        <a href="/staff/history"{% if request.url.path == '/staff/history' %} aria-current="page"{% endif %}>
-          <span class="history-icon" aria-hidden="true"></span>
-          History
-        </a>
-        {% if staff_can(reviewer, "view_workload") %}
-        <a href="/staff/workload"{% if request.url.path == '/staff/workload' %} aria-current="page"{% endif %}>Workload</a>
-        <a href="/staff/audit"{% if request.url.path == '/staff/audit' %} aria-current="page"{% endif %}>Audit log</a>
-        <a href="/staff/analytics"{% if request.url.path == '/staff/analytics' %} aria-current="page"{% endif %}>Analytics</a>
-        {% endif %}
-        {% if staff_can(reviewer, "view_map") %}
-        <a href="/staff/map"{% if request.url.path == '/staff/map' %} aria-current="page"{% endif %}>Report map</a>
-        {% endif %}
-        {% if request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge") %}
-        <a href="/staff/knowledge/search"{% if request.url.path == '/staff/knowledge/search' %} aria-current="page"{% endif %}>Search policies</a>
-        {% endif %}
-        {% if staff_can(reviewer, "administer") %}
-        <a href="/staff/notifications"{% if request.url.path == '/staff/notifications' %} aria-current="page"{% endif %}>Notifications</a>
-        {% if request.app.state.groq_usage_enabled %}
-        <a href="/staff/provider-usage"{% if request.url.path == '/staff/provider-usage' %} aria-current="page"{% endif %}>Provider usage</a>
-        {% endif %}
-        {% if request.app.state.municipal_ai_settings_enabled %}
-        <a href="/staff/ai-settings"{% if request.url.path == '/staff/ai-settings' %} aria-current="page"{% endif %}>AI settings</a>
-        {% endif %}
-        <a href="/staff/accounts"{% if request.url.path == '/staff/accounts' %} aria-current="page"{% endif %}>Staff accounts</a>
-        <a href="/staff/categories"{% if request.url.path == '/staff/categories' %} aria-current="page"{% endif %}>Categories</a>
-        {% if request.app.state.knowledge_base_enabled %}
-        <a href="/staff/knowledge"{% if request.url.path == '/staff/knowledge' %} aria-current="page"{% endif %}>Knowledge Base</a>
-        {% endif %}
-        {% if reviewer.municipality_id == "demo" %}<a href="/staff/citizens">Citizen access</a>{% endif %}
-        {% endif %}
-      </nav>
-      <div class="staff-account">
-        <span class="account-initial" aria-hidden="true">{{ reviewer.username[:1]|upper }}</span>
-        <div class="account-details">
-          <strong>{{ reviewer.username }}</strong>
-          <small>{{ {'admin': 'Administrator', 'reviewer': 'Demo reviewer'}.get(reviewer.role, reviewer.role|capitalize) }}</small>
+      <details class="workspace-menu" id="workspace-menu" open>
+        <summary>Menu</summary>
+        <nav class="workspace-nav" aria-label="Staff navigation">
+          <div class="nav-group">
+            <p>Reports</p>
+            <a href="/staff"{% if request.url.path == '/staff' %} aria-current="page"{% endif %}>
+              <span class="queue-icon" aria-hidden="true"></span>
+              Report queue
+            </a>
+            <a href="/staff/history"{% if request.url.path == '/staff/history' %} aria-current="page"{% endif %}>
+              <span class="history-icon" aria-hidden="true"></span>
+              History
+            </a>
+          </div>
+          {% if staff_can(reviewer, "view_workload") or staff_can(reviewer, "view_map") or (request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge")) %}
+          <div class="nav-group">
+            <p>Insights</p>
+            {% if staff_can(reviewer, "view_workload") %}
+            <a href="/staff/workload"{% if request.url.path == '/staff/workload' %} aria-current="page"{% endif %}>Workload</a>
+            <a href="/staff/audit"{% if request.url.path == '/staff/audit' %} aria-current="page"{% endif %}>Audit log</a>
+            <a href="/staff/analytics"{% if request.url.path == '/staff/analytics' %} aria-current="page"{% endif %}>Analytics</a>
+            {% endif %}
+            {% if staff_can(reviewer, "view_map") %}
+            <a href="/staff/map"{% if request.url.path == '/staff/map' %} aria-current="page"{% endif %}>Report map</a>
+            {% endif %}
+            {% if request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge") %}
+            <a href="/staff/knowledge/search"{% if request.url.path == '/staff/knowledge/search' %} aria-current="page"{% endif %}>Search policies</a>
+            {% endif %}
+          </div>
+          {% endif %}
+          {% if staff_can(reviewer, "administer") %}
+          <div class="nav-group">
+            <p>Administration</p>
+            <a href="/staff/notifications"{% if request.url.path == '/staff/notifications' %} aria-current="page"{% endif %}>Notifications</a>
+            {% if request.app.state.groq_usage_enabled %}
+            <a href="/staff/provider-usage"{% if request.url.path == '/staff/provider-usage' %} aria-current="page"{% endif %}>Provider usage</a>
+            {% endif %}
+            {% if request.app.state.municipal_ai_settings_enabled %}
+            <a href="/staff/ai-settings"{% if request.url.path == '/staff/ai-settings' %} aria-current="page"{% endif %}>AI settings</a>
+            {% endif %}
+            <a href="/staff/accounts"{% if request.url.path == '/staff/accounts' %} aria-current="page"{% endif %}>Staff accounts</a>
+            <a href="/staff/categories"{% if request.url.path == '/staff/categories' %} aria-current="page"{% endif %}>Categories</a>
+            {% if request.app.state.knowledge_base_enabled %}
+            <a href="/staff/knowledge"{% if request.url.path == '/staff/knowledge' %} aria-current="page"{% endif %}>Knowledge Base</a>
+            {% endif %}
+            {% if reviewer.municipality_id == "demo" %}<a href="/staff/citizens">Citizen access</a>{% endif %}
+          </div>
+          {% endif %}
+        </nav>
+        <div class="staff-account">
+          <span class="account-initial" aria-hidden="true">{{ reviewer.username[:1]|upper }}</span>
+          <div class="account-details">
+            <strong>{{ reviewer.username }}</strong>
+            <small>{{ {'admin': 'Administrator', 'reviewer': 'Demo reviewer'}.get(reviewer.role, reviewer.role|capitalize) }}</small>
+          </div>
+          <form action="/staff/logout" method="post">
+            <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
+            <button type="submit" class="sign-out">Sign out</button>
+          </form>
         </div>
-        <form action="/staff/logout" method="post">
-          <input name="csrf_token" type="hidden" value="{{ request.session.csrf_token }}">
-          <button type="submit" class="sign-out">Sign out</button>
-        </form>
-      </div>
+      </details>
     </div>
   </header>
+  <script src="/static/workspace-menu.js" defer></script>
   {% endif %}
   <main id="main-content" class="{{ 'workspace-main' if reviewer else 'sign-in-layout' }}">
     {% block content %}{% endblock %}

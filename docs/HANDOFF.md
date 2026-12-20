@@ -1,6 +1,16 @@
 # Balagh handoff
 
-Last updated 2026-12-19. See [Windows patch verification](PROGRESS.md#2026-12-18-windows-patch-verification), [P17 timing and backup](PROGRESS.md#2026-12-18-p17-analytics-timing-and-encrypted-backup-runner), [backup activation instructions](DATABASE_RECOVERY.md#configure-the-prepared-runner-after-approval) and [current SRS count](UNIFIED_SRS_VERIFICATION.md#current-srs-v35-requirement-count).
+Last updated 2026-12-20. See [local UI refresh](PROGRESS.md#2026-12-20-local-ui-refresh), [Windows patch verification](PROGRESS.md#2026-12-18-windows-patch-verification), [P17 timing and backup](PROGRESS.md#2026-12-18-p17-analytics-timing-and-encrypted-backup-runner), [backup activation instructions](DATABASE_RECOVERY.md#configure-the-prepared-runner-after-approval) and [current SRS count](UNIFIED_SRS_VERIFICATION.md#current-srs-v35-requirement-count).
+
+## Latest checkpoint — locally verified UI candidate (2026-12-20)
+
+- Branch `main`, base `2c7291f2d87aab86cbfca7b9de306e52f35fd34a`; current frontend and documentation edits are uncommitted. UI changes are in [shared staff stylesheet](../frontend/balagh_ui/static/staff.css), [staff base](../frontend/balagh_ui/templates/base.html), [mobile menu](../frontend/balagh_ui/static/workspace-menu.js), [queue](../frontend/balagh_ui/templates/queue.html), [report](../frontend/balagh_ui/templates/report.html), [audit](../frontend/balagh_ui/templates/audit_log.html), [notifications](../frontend/balagh_ui/templates/notifications.html), management/knowledge/map templates and citizen templates. No backend or schema change; no new feature setting.
+- Isolated HTTPS preview on local port 8000 with disposable synthetic PostgreSQL passed the Admin, Head, Employee and citizen responsive browser and action walkthroughs. Full regression 220/220 and final focused regression 27/27 passed, with exact commands and results in [Progress](PROGRESS.md#2026-12-20-local-ui-refresh). No live Telegram checks were performed for this visual batch. Preview retired and only the required local Worker remained running. Render, Supabase and existing webhook were untouched; the local port is no longer serving the temporary preview.
+- **Next task:** obtain approval for publishing the UI candidate, or continue the previously recorded P18 hosted acceptance and P17 operational checks independently. For UI rollout, review and commit the existing diff, push only after approval, deploy the tested revision on Render and repeat normal hosted role/sign-in and report action smoke while keeping the local Worker aligned. No migration or webhook change required by the UI.
+
+### What I need from you for the next phase
+
+Nothing needed from you to start the next phase of independent verification. Approval to publish the local UI changes to GitHub and deploy on Render is needed only for rollout. The user-reported Render public-access flag activation still requires the existing fresh private-chat and hosted ownership smoke. Retain all previously documented operational and release acceptance prerequisites below.
 
 ## Public Telegram access rollout checkpoint (2026-12-19)
 

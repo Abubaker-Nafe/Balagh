@@ -60,7 +60,7 @@
   </dl>
   {% endif %}
   {% if answer.rows %}
-  <div class="workload-table">
+  <div class="workload-table" tabindex="0" role="region" aria-label="Analytics results">
     <table><thead><tr>{% for column in answer.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
     <tbody>{% for row in answer.rows %}<tr>{% for cell in row %}<td>{{ cell if cell is not none else 'Unavailable' }}</td>{% endfor %}</tr>{% endfor %}</tbody></table>
   </div>

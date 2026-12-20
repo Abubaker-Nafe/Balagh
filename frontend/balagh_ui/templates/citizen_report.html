@@ -1,12 +1,12 @@
 {% extends "citizen_base.html" %}
 {% block title %}{{ report.reference }} · بلاغ{% endblock %}
 {% block content %}
-<header class="page-heading"><h1><bdi>{{ report.reference }}</bdi></h1><p>{{ status_labels[report.status] }}</p></header>
+<header class="page-heading"><a class="back-link" href="/citizen/reports">بلاغاتي</a><div class="detail-title"><h1><bdi>{{ report.reference }}</bdi></h1><span class="status-chip report-status-{{ report.status }}">{{ status_labels[report.status] }}</span></div></header>
 <section class="panel detail-panel">
   <h2>وصف البلاغ</h2>
-  <p dir="auto">{{ report.description }}</p>
-  <p>طريقة الإرسال {{ {"text": "نص", "voice": "تسجيل صوتي"}.get(input_provenance.method, "غير مسجّلة") }}</p>
-  <p>تاريخ الإرسال <time datetime="{{ report.created_at.isoformat() }}"><bdi>{{ report.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</bdi></time></p>
+  <p class="description" dir="auto">{{ report.description }}</p>
+  <dl class="report-meta"><div><dt>طريقة الإرسال</dt><dd>{{ {"text": "نص", "voice": "تسجيل صوتي"}.get(input_provenance.method, "غير مسجّلة") }}</dd></div>
+  <div><dt>تاريخ الإرسال</dt><dd><time datetime="{{ report.created_at.isoformat() }}"><bdi>{{ report.created_at.strftime("%Y-%m-%d %H:%M UTC") }}</bdi></time></dd></div></dl>
   {% if question %}
   <h3>معلومات مطلوبة</h3>
   <p dir="auto">{{ question }}</p>

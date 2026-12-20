@@ -51,19 +51,10 @@
           {% set ended_at = report.closed_at or report.status_changed_at %}
           <time datetime="{{ ended_at.isoformat() }}">{{ report_status_labels[report.status] }} {{ ended_at.strftime("%d %b %Y, %H:%M %Z") }}</time>
         </div>
-        <span class="category-chip category-{{ report.category }}">{{ categories.get(report.category, report.category|capitalize) }}</span>
+        <div class="queue-badges">{{ report_status_tag(report.status) }}<span class="category-chip category-{{ report.category }}">{{ categories.get(report.category, report.category|capitalize) }}</span></div>
       </div>
       <p class="report-summary" dir="auto">{{ report.description|truncate(250) }}</p>
-      <dl class="queue-report-fields">
-        <div>
-          <dt>{{ "Provisional department" if department and report.department_id is none else "Official department" }}</dt>
-          <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
-        </div>
-        <div>
-          <dt>Official priority</dt>
-          <dd>{{ priority_tag(report.priority) }}</dd>
-        </div>
-      </dl>
+      {{ queue_fields(report, department) }}
     </li>
     {% endfor %}
   </ul>

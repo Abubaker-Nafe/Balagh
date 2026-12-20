@@ -34,9 +34,9 @@
   <section class="panel detail-panel">
     <h2>Documents</h2>
     {% if documents %}
-    <ul>
+    <ul class="record-list">
       {% for document, department, active, scope in documents %}
-      <li><a href="/staff/knowledge/{{ document.id }}" dir="auto">{{ document.title }}</a>{% if active %} · {{ scope|capitalize }} · {{ department or "Municipality-wide" }} · Active v{{ active }}{% else %} · Inactive{% endif %}</li>
+      <li><div class="section-heading"><a class="report-link" href="/staff/knowledge/{{ document.id }}" dir="auto">{{ document.title }}</a><span class="status-chip status-{{ 'sent' if active else 'unavailable' }}">{{ "Active v" ~ active if active else "Inactive" }}</span></div>{% if active %}<p class="field-caption">{{ scope|capitalize }} · {{ department or "Municipality-wide" }}</p>{% endif %}</li>
       {% endfor %}
     </ul>
     {% else %}<p>No documents uploaded.</p>{% endif %}

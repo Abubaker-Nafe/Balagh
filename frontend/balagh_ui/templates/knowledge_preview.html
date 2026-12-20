@@ -8,7 +8,7 @@
 </header>
 <section class="panel detail-panel">
   {% for chunk in chunks %}
-  <article>
+  <article class="knowledge-section">
     <h2 dir="auto">{{ chunk.section }}</h2>
     {% if provenance.get(chunk.id) %}
       {% set section = provenance[chunk.id] %}
@@ -21,7 +21,7 @@
         {% if section.valid_until %}<div><dt>Valid through</dt><dd>{{ section.valid_until }}</dd></div>{% endif %}
       </dl>
     {% endif %}
-    <p class="report-description" dir="auto">{{ chunk.content }}</p>
+    <p class="description" dir="auto">{{ chunk.content }}</p>
   </article>
   {% endfor %}
   {% if offset %}<a href="?offset={{ [0, offset - 20]|max }}">Previous sections</a>{% endif %}

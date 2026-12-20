@@ -3,8 +3,9 @@
 {% block content %}
 <header class="page-heading"><h1>Provider usage</h1></header>
 <form method="get" action="/staff/provider-usage" class="panel history-filters" aria-label="Choose usage month">
-  <label for="usage-month">Review month (UTC)</label>
-  <input id="usage-month" type="month" name="month" value="{{ month }}" max="{{ current_month }}" required>
+  <div class="form-field usage-month"><label for="usage-month">Review month (UTC)</label>
+    <input id="usage-month" type="month" name="month" value="{{ month }}" max="{{ current_month }}" required>
+  </div>
   <button class="primary-button" type="submit">Show usage</button>
 </form>
 <dl class="report-overview panel" aria-label="Provider usage and current request limits">
@@ -20,7 +21,7 @@
 <p class="field-caption">The usage table shows your municipality. The current caps cover Balagh’s shared Groq credential. Compare the priced estimates with the provider statement for the selected month.</p>
 <section class="panel detail-panel" aria-label="Usage by model and operation">
   {% if rows %}
-  <div class="workload-table">
+  <div class="workload-table" tabindex="0" role="region" aria-label="Usage by model and operation">
     <table>
       <thead>
         <tr>

@@ -26,7 +26,7 @@
   <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
   <input type="hidden" name="page" value="{{ page }}">
   {% for report in head_queue_entries %}<input type="hidden" name="entries" value="{{ report.id }}:{{ report.status_version }}">{% endfor %}
-  <button type="submit" class="secondary-button">Start review for new reports on this page</button>
+  <button type="submit" class="primary-button">Start review for new reports on this page</button>
 </form>
 <script type="module" src="/static/head-queue.js"></script>
 {% endif %}
@@ -73,25 +73,18 @@
             <a class="report-link" href="/staff/reports/{{ report.id }}">{{ report.reference }}</a>
             <time datetime="{{ report.created_at.isoformat() }}">{{ report.created_at.strftime("%d %b, %H:%M %Z") }}</time>
           </div>
+          <div class="queue-badges">
           {{ report_status_tag(report.status) }}
           {% if report.id in critical_reports %}
           <span class="priority-tag priority-critical">{{ "Critical escalation" if report.priority == "critical" else "Critical review needed" }}</span>
           {% endif %}
           {% if reviewer.role in ("head", "admin") and report.operational_due_at and now > report.operational_due_at %}
-          <span class="status-chip report-status-closed">Overdue</span>
+          <span class="status-chip status-failed">Overdue</span>
           {% endif %}
+          </div>
         </div>
         <p class="report-summary" dir="auto">{{ report.description|truncate(150) }}</p>
-        <dl class="queue-report-fields">
-          <div>
-            <dt>{{ "Provisional department" if department and report.department_id is none else "Official department" }}</dt>
-            <dd class="department-name{% if not department %} department-open{% endif %}">{{ department or "Unassigned" }}</dd>
-          </div>
-          <div>
-            <dt>Official priority</dt>
-            <dd>{{ priority_tag(report.priority) }}</dd>
-          </div>
-        </dl>
+        {{ queue_fields(report, department, true) }}
       </li>
       {% endfor %}
     </ul>

@@ -2,7 +2,7 @@
 {% block title %}Audit log · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading"><h1>Audit log</h1></header>
-<form action="/staff/audit" method="get" class="panel history-filters" aria-label="Filter audit events">
+<form action="/staff/audit" method="get" class="panel history-filters audit-filters" aria-label="Filter audit events">
   <div class="history-filter-fields">
     <div class="form-field"><label>Events from (UTC) <input name="date_from" type="date" value="{{ window.first_day }}" required></label></div>
     <div class="form-field"><label>Events through (UTC) <input name="date_to" type="date" value="{{ window.last_day }}" required></label></div>
@@ -17,29 +17,32 @@
     </label></div>
     {% endif %}
   </div>
-  <button class="primary-button" type="submit">Apply filters</button>
-  <a href="/staff/audit.csv?{{ download }}">Download audit CSV</a>
+  <div class="history-filter-actions">
+    <button class="primary-button" type="submit">Apply filters</button>
+    <a class="secondary-button" href="/staff/audit.csv?{{ download }}">Download audit CSV</a>
+  </div>
 </form>
 <section class="panel detail-panel">
+  <h2>Audit events</h2>
   {% if rows %}
-  <div class="workload-table">
-    <table>
-      <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Subject</th><th scope="col">Event</th><th scope="col">Actor</th></tr></thead>
+  <div class="workload-table audit-table">
+    <table role="table">
+      <thead><tr role="row"><th scope="col">Time (UTC)</th><th scope="col">Subject</th><th scope="col">Event</th><th scope="col">Actor</th></tr></thead>
       <tbody>{% for event in rows %}
-        <tr>
-          <td>{{ event.created_at.strftime("%d %b %Y, %H:%M") }}</td>
-          <td>
+        <tr role="row">
+          <td data-label="Time (UTC)" role="cell"><time class="audit-time" datetime="{{ event.created_at.isoformat() }}"><span>{{ event.created_at.strftime("%d %b %Y") }}</span><span>{{ event.created_at.strftime("%H:%M") }}</span></time></td>
+          <td data-label="Subject" role="cell">
             {% if event.source == "report" %}
-            <a href="/staff/reports/{{ event.subject_id }}">BLG-{{ "%06d"|format(event.subject_id) }}</a>
+            <a class="report-link" href="/staff/reports/{{ event.subject_id }}">BLG-{{ "%06d"|format(event.subject_id) }}</a>
             {% elif event.action == "report_assignment_denied" %}
             Assignment request{% if event.subject_id %} · BLG-{{ "%06d"|format(event.subject_id) }}{% endif %}
             {% else %}
             Municipal settings · {{ event.subject_id }}
             {% endif %}
           </td>
-          <td>{{ event.action|replace("_", " ")|capitalize }}
-          {% if event.new_status %}<small>{{ report_status_labels.get(event.previous_status, "New report") }} → {{ report_status_labels.get(event.new_status, event.new_status) }}</small>{% endif %}</td>
-          <td>{{ event.actor }}</td>
+          <td data-label="Event" role="cell"><strong>{{ event.action|replace("_", " ")|capitalize }}</strong>
+          {% if event.new_status %}<span class="audit-transition">{{ report_status_labels.get(event.previous_status, "New report") }} <span aria-hidden="true">→</span> {{ report_status_labels.get(event.new_status, event.new_status) }}</span>{% endif %}</td>
+          <td data-label="Actor" role="cell"><bdi>{{ event.actor }}</bdi></td>
         </tr>
       {% endfor %}</tbody>
     </table>

@@ -2,20 +2,19 @@
 {% block title %}بلاغاتي · بلاغ{% endblock %}
 {% block content %}
 <header class="page-heading"><h1>بلاغاتي</h1></header>
-<section class="panel detail-panel">
+<section class="panel history-results">
   {% if reports %}
   <ul class="category-reports">
     {% for report in reports %}
     <li class="queue-report">
-      <a class="report-link" href="/citizen/reports/{{ report.id }}"><bdi>{{ report.reference }}</bdi></a>
-      <p>{{ status_labels[report.status] }}</p>
-      <p dir="auto">{{ report.description|truncate(150) }}</p>
+      <div class="queue-report-heading"><a class="report-link" href="/citizen/reports/{{ report.id }}"><bdi>{{ report.reference }}</bdi></a><span class="status-chip report-status-{{ report.status }}">{{ status_labels[report.status] }}</span></div>
+      <p class="report-summary" dir="auto">{{ report.description|truncate(150) }}</p>
     </li>
     {% endfor %}
   </ul>
   {% else %}
-  <p>لا توجد بلاغات في هذه الصفحة.</p>
+  <p class="queue-empty">لا توجد بلاغات في هذه الصفحة.</p>
   {% endif %}
-  {% if next_before %}<a href="/citizen/reports?before={{ next_before }}">بلاغات أقدم</a>{% endif %}
+  {% if next_before %}<div class="queue-pages"><a class="secondary-button" href="/citizen/reports?before={{ next_before }}">بلاغات أقدم</a></div>{% endif %}
 </section>
 {% endblock %}

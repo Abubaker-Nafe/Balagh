@@ -4,14 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}بلاغ{% endblock %}</title>
-  <link rel="stylesheet" href="/static/staff.css?v=7">
+  <link rel="stylesheet" href="/static/staff.css?v=9">
   {% block extra_head %}{% endblock %}
 </head>
 <body>
-  <main class="workspace-main">
+  <a class="skip-link" href="#main-content">تجاوز إلى المحتوى الرئيسي</a>
+  <main id="main-content" class="workspace-main citizen-main">
     {% if viewer %}
     <nav class="category-filter" aria-label="روابط حساب المواطن">
-      <a href="/citizen/reports">بلاغاتي</a>
+      <a href="/citizen/reports"{% if request.url.path.startswith('/citizen/reports') %} aria-current="page"{% endif %}>بلاغاتي</a>
       <a href="/citizen/map"{% if request.url.path == '/citizen/map' %} aria-current="page"{% endif %}>خريطة بلاغاتي</a>
       <form action="/citizen/logout" method="post">
         <input name="csrf_token" type="hidden" value="{{ viewer.csrf_token }}">
