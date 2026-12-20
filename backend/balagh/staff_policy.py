@@ -100,7 +100,11 @@ def staff_policy_excerpt(question: str, sources: list[KnowledgeSource]) -> tuple
                 if time_question else LOCATION_EVIDENCE.search(normalized_excerpt)
             )
             if evidence and requested <= context:
-                contextual_matches.append((len(requested & policy_terms(excerpt)), excerpt, source))
+                passage_terms = requested & policy_terms(excerpt)
+                section_terms = passage_terms & policy_terms(source.section)
+                # Prefer the dedicated section when its heading and passage
+                # both cover the requested subject, ahead of general mentions.
+                contextual_matches.append(((len(section_terms), len(passage_terms)), excerpt, source))
     if contextual_matches:
         _, excerpt, source = max(contextual_matches, key=lambda match: match[0])
         return excerpt, source

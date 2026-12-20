@@ -251,6 +251,8 @@ def test_staff_search_opens_reviewed_jenin_sources_and_enforces_scope(client, se
 
     page = search_for("يفتح مكتب البلدية في الصباح")
     assert page.status_code == 200 and "Verified excerpt" in page.text and public_url in page.text
+    assert "Search scope <strong>Other municipality</strong>" in page.text
+    assert "Telegram Q&amp;A uses the public sources only" in page.text
     approved = client.get(public_url)
     assert SITE in approved.text and "Open official source" in approved.text
     assert client.get(private_url).status_code == 200
@@ -280,7 +282,9 @@ def test_staff_search_opens_reviewed_jenin_sources_and_enforces_scope(client, se
         staff = session.get_one(StaffUser, staff_id)
         staff.role, staff.municipality_id, staff.department_id = "admin", "demo", None
     assert client.get(public_url).status_code == 404
-    assert public_url not in search_for("المكتب").text
+    other_scope = search_for("المكتب").text
+    assert public_url not in other_scope
+    assert "Telegram Q&amp;A uses the public Knowledge Base for Other municipality" in other_scope
 
 
 def test_telegram_answers_from_approved_uploads_and_scoped_corpus(client, chat, sessions, corpus, settings):

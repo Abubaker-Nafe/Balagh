@@ -179,6 +179,13 @@ def test_staff_policy_locator_question_uses_approved_section_context():
     )
     assert staff_policy_excerpt("أين أجد مشاريع وإعلانات بلدية جنين؟", [source]) == (source.content, source)
     assert staff_policy_excerpt("كم رسوم المشاريع في بلدية جنين؟", [source]) is None
+    directory = KnowledgeSource(
+        2, 2, "01_municipality_and_scope", 1, "public", "الدوائر الظاهرة في موقع بلدية جنين", None,
+        "يعرض الموقع: الدائرة الهندسية ومكتبة البلدية، إضافة إلى أقسام المشاريع والإعلانات والتقارير.",
+    )
+    # A general directory mentions more question terms in its body, but the
+    # dedicated projects section is the more direct answer.
+    assert staff_policy_excerpt("اين اجد مشاريع وإعلانات بلدية جنين؟", [directory, source]) == (source.content, source)
 
 
 def test_staff_policy_job_resumes_and_rechecks_retired_sources(client, sessions):

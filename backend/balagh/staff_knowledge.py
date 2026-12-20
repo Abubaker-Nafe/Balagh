@@ -76,6 +76,17 @@ def require_policy_search(request: Request, session: DatabaseSession, reviewer: 
         raise HTTPException(status_code=403, detail="Policy search is paused by your municipality.")
 
 
+def knowledge_scope(request: Request, session: DatabaseSession, reviewer: StaffUser) -> dict:
+    qa_municipality = request.app.state.jenin_policy_municipality or DEMO_MUNICIPALITY
+    municipality_name = session.get_one(Municipality, reviewer.municipality_id).name
+    qa_municipality_row = session.get(Municipality, qa_municipality)
+    return {
+        "municipality_name": municipality_name,
+        "qa_municipality_name": qa_municipality_row.name if qa_municipality_row else qa_municipality,
+        "serves_telegram_qa": reviewer.municipality_id == qa_municipality,
+    }
+
+
 def admin_document(session: DatabaseSession, reviewer: StaffUser, document_id: int, *, lock=False):
     query = select(KnowledgeDocument).where(
         KnowledgeDocument.id == document_id,
@@ -138,7 +149,9 @@ def enqueue_version(
 @router.get("/search")
 def knowledge_search(request: Request, session: DatabaseSession, reviewer: PageReviewer):
     require_policy_search(request, session, reviewer)
-    return templates.TemplateResponse(request, "knowledge_search.html", {"reviewer": reviewer})
+    return templates.TemplateResponse(request, "knowledge_search.html", {
+        "reviewer": reviewer, **knowledge_scope(request, session, reviewer),
+    })
 
 
 @router.post("/search")
@@ -157,6 +170,7 @@ def search_sources(
     return templates.TemplateResponse(request, "knowledge_search.html", {
         "reviewer": reviewer, "question": question, "sources": sources,
         "answer": staff_policy_excerpt(question, sources),
+        **knowledge_scope(request, session, reviewer),
     })
 
 
@@ -179,6 +193,7 @@ def policy_search_run(request: Request, session: DatabaseSession, reviewer: Page
                 break
     return templates.TemplateResponse(request, "knowledge_search.html", {
         "reviewer": reviewer, "job": job, "question": question, "sources": sources, "answer": answer,
+        **knowledge_scope(request, session, reviewer),
     })
 
 
@@ -223,15 +238,10 @@ def document_list(request: Request, session: DatabaseSession, reviewer: PageRevi
             TelegramJob.kind == JENIN_SYNC,
             TelegramJob.payload["scope"]["municipality_id"].astext == reviewer.municipality_id,
         ).order_by(TelegramJob.id.desc()).limit(1))
-    qa_municipality = request.app.state.jenin_policy_municipality or DEMO_MUNICIPALITY
-    municipality_name = session.get_one(Municipality, reviewer.municipality_id).name
-    qa_municipality_row = session.get(Municipality, qa_municipality)
-    qa_municipality_name = qa_municipality_row.name if qa_municipality_row else qa_municipality
     return templates.TemplateResponse(
         request, "knowledge_documents.html", {
             "reviewer": reviewer, "documents": documents, "departments": departments, "job": job,
-            "municipality_name": municipality_name, "qa_municipality_name": qa_municipality_name,
-            "serves_telegram_qa": reviewer.municipality_id == qa_municipality,
+            **knowledge_scope(request, session, reviewer),
         },
     )
 
