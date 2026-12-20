@@ -14,11 +14,15 @@
   <p>Try searching again when the issue is resolved.</p>
   {% elif state == 'sent' %}
   <h2>Answer</h2>
-  {% if answer %}
+  {% if answers %}
+  {% if answer_status == 'partial' %}<p class="policy-no-answer">The available policy sources provide the following guidance. They do not establish every requested detail.</p>{% endif %}
+  {% if selection_unavailable %}<p class="field-caption">AI answer selection was temporarily unavailable. Showing a verified local excerpt.</p>{% endif %}
+  {% for answer in answers %}
   <div class="policy-answer">
     <blockquote dir="auto">{{ answer[0] }}</blockquote>
     <p class="policy-citation">Verified excerpt from <a href="/staff/knowledge/sources/{{ answer[1].chunk_id }}" dir="auto">{{ answer[1].reference }}</a></p>
   </div>
+  {% endfor %}
   {% else %}
   <p class="policy-no-answer" role="status">No verified source supports an answer to this question.</p>
   {% endif %}
@@ -36,6 +40,6 @@
   {% endif %}
   {% if job %}
   <p class="field-caption policy-job-meta">{{ job.payload.provider }}{% if job.payload.model %} · {{ job.payload.model }}{% endif %} · {{ job.attempts }} {{ 'attempt' if job.attempts == 1 else 'attempts' }}</p>
-  {% if job.payload.get('result', {}).get('vector_lookup') == 'unavailable' %}<p class="field-caption">Text matching completed after local embedding failed.</p>{% endif %}
+  {% if job.payload.get('result', {}).get('vector_lookup') == 'unavailable' or job.payload.get('result', {}).get('upload_vector_lookup') == 'unavailable' %}<p class="field-caption">Text matching completed after local embedding failed.</p>{% endif %}
   {% endif %}
 </section>

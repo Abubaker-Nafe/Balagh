@@ -6,6 +6,7 @@
   {% if serves_telegram_qa %}Search includes authorized Internal and active public documents; Telegram Q&amp;A uses the public sources only.
   {% else %}Telegram Q&amp;A uses the public Knowledge Base for {{ qa_municipality_name }}. Use an authorized account in that municipality to search its documents.{% endif %}
 </p>
+<p class="field-caption">Public policy passages can use Groq to select citations. Internal passages are processed locally.</p>
 <section class="panel detail-panel policy-search-panel">
   <form id="policy-search-form" method="post" action="/staff/knowledge/search">
     <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">

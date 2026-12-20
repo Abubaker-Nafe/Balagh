@@ -42,6 +42,7 @@ from balagh.staff import (
 )
 from balagh.staff_accounts import admin_change
 from balagh.staff_agent_jobs import (
+    PolicyPassage,
     PolicySearchResult,
     queue_staff_agent,
     staff_agent_run,
@@ -50,6 +51,7 @@ from balagh.staff_policy import (
     get_staff_sources,
     search_staff_sources,
     staff_policy_excerpt,
+    staff_policy_guidance,
 )
 
 router = APIRouter(prefix="/staff/knowledge")
@@ -167,9 +169,12 @@ def search_sources(
         session.commit()
         return RedirectResponse(f"/staff/knowledge/search/runs/{job_id}", status_code=303)
     sources = search_staff_sources(session, question, reviewer, request.app.state.jenin_policy_municipality)
+    answer = staff_policy_excerpt(question, sources)
+    guidance = staff_policy_guidance(question, sources) if answer is None else None
     return templates.TemplateResponse(request, "knowledge_search.html", {
         "reviewer": reviewer, "question": question, "sources": sources,
-        "answer": staff_policy_excerpt(question, sources),
+        "answers": [answer or guidance] if answer or guidance else [],
+        "answer_status": "answered" if answer else "partial" if guidance else "abstained",
         **knowledge_scope(request, session, reviewer),
     })
 
@@ -179,7 +184,9 @@ def policy_search_run(request: Request, session: DatabaseSession, reviewer: Page
     require_policy_search(request, session, reviewer)
     job = staff_agent_run(session, reviewer, "staff_policy", job_id)
     sources = []
-    answer = None
+    answers = []
+    answer_status = None
+    selection_unavailable = False
     saved_request = job.payload.get("input")
     question = saved_request.get("question") if isinstance(saved_request, dict) else None
     if not isinstance(question, str):
@@ -187,12 +194,19 @@ def policy_search_run(request: Request, session: DatabaseSession, reviewer: Page
     if job.state == "sent":
         result = PolicySearchResult.model_validate(job.payload["result"])
         sources = get_staff_sources(session, result.sources, reviewer, request.app.state.jenin_policy_municipality)
-        for source in sources:
-            if source.chunk_id == result.cited_source and result.excerpt and result.excerpt in source.content:
-                answer = (result.excerpt, source)
-                break
+        by_id = {source.chunk_id: source for source in sources}
+        passages = result.passages
+        if not passages and result.cited_source and result.excerpt:
+            passages = [PolicyPassage(chunk_id=result.cited_source, excerpt=result.excerpt)]
+        # Render every citation only if the complete selected context is still
+        # active, authorized for this staff member, and matches the source.
+        if all(item.chunk_id in by_id and item.excerpt in by_id[item.chunk_id].content for item in passages):
+            answers = [(item.excerpt, by_id[item.chunk_id]) for item in passages]
+        answer_status = (result.answer_status or "answered") if answers else "abstained"
+        selection_unavailable = result.selection_unavailable
     return templates.TemplateResponse(request, "knowledge_search.html", {
-        "reviewer": reviewer, "job": job, "question": question, "sources": sources, "answer": answer,
+        "reviewer": reviewer, "job": job, "question": question, "sources": sources, "answers": answers,
+        "answer_status": answer_status, "selection_unavailable": selection_unavailable,
         **knowledge_scope(request, session, reviewer),
     })
 

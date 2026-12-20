@@ -1,12 +1,16 @@
+import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import BytesIO
 from itertools import pairwise
 
+import httpx
 import pytest
 from reportlab.pdfgen import canvas
 from sqlalchemy import func, select
 
+from balagh.groq import GroqClient
+from balagh.jobs import JobError
 from balagh.knowledge_ingestion import (
     MODEL_VERSION,
     chunk_sections,
@@ -38,7 +42,7 @@ from balagh.models import (
     TelegramJob,
 )
 from balagh.staff_agent_jobs import STAFF_AGENT_KINDS
-from balagh.staff_policy import staff_policy_excerpt
+from balagh.staff_policy import select_staff_policy_passages, staff_policy_excerpt
 from balagh.telegram import TelegramError
 from balagh.triage.embeddings import EmbeddingUnavailable
 from balagh.worker import MAX_ATTEMPTS, claim_next, deliver_next
@@ -186,6 +190,93 @@ def test_staff_policy_locator_question_uses_approved_section_context():
     # A general directory mentions more question terms in its body, but the
     # dedicated projects section is the more direct answer.
     assert staff_policy_excerpt("اين اجد مشاريع وإعلانات بلدية جنين؟", [directory, source]) == (source.content, source)
+
+
+def test_staff_policy_groq_returns_cited_partial_guidance_and_keeps_internal_passages_local(client, sessions):
+    client.app.state.staff_agent_jobs_enabled = True
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    first = "تظهر براءة الذمة ضمن وثائق بعض الخدمات، لكنها ليست شرطًا لكل معاملة."
+    second = "راجع متطلبات الخدمة المحددة عند طلب براءة الذمة ولا يؤكد النظام خلو الحساب دون فحص رسمي."
+    public_one = upload(client, title="Synthetic clearance", file=(
+        "clearance.md", f"## براءة الذمة\n{first}".encode(), "text/markdown",
+    ))
+    public_two = upload(client, title="Synthetic guidance", file=(
+        "guidance.md", f"## متطلبات براءة الذمة\n{second}".encode(), "text/markdown",
+    ))
+    internal = upload(client, title="Synthetic internal desk", access="internal", file=(
+        "internal.md", "## براءة الذمة\nThe Orchid desk uses a violet internal pass.".encode(), "text/markdown",
+    ))
+    finish_indexing(sessions)
+    for href in (public_one, public_two):
+        assert change(client, href, "activate", confirmed=True).status_code == 303
+    assert change(client, internal, "activate").status_code == 303
+    calls = []
+
+    def complete(request):
+        payload = json.loads(request.content)
+        context = json.loads(payload["messages"][1]["content"])
+        calls.append(context["question"])
+        assert all(source["scope"] == "public" for source in context["sources"])
+        assert "violet internal pass" not in request.content.decode()
+        if "2040" in context["question"]:
+            answer = {"status": "abstained", "citations": []}
+        else:
+            by_title = {source["document"]: source for source in context["sources"]}
+            answer = {"status": "partial", "citations": [
+                {"chunk_id": by_title[title]["chunk_id"], "excerpt": 0}
+                for title in ("Synthetic clearance", "Synthetic guidance")
+            ]}
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}]})
+
+    def ask(question, groq):
+        response = client.post("/staff/knowledge/search", data={
+            "csrf_token": csrf(client.get("/staff/knowledge/search")), "question": question,
+        }, follow_redirects=False)
+        assert response.status_code == 303
+        path = response.headers["location"]
+        assert deliver_next(sessions, FakeTelegram(), staff_agent_jobs_enabled=True,
+                            policy_groq=groq, knowledge_embeddings=FixtureKnowledgeEmbeddings())
+        with sessions() as session:
+            job = session.get_one(TelegramJob, int(path.rsplit("/", 1)[1]))
+            assert job.state == "sent" and "input" not in job.payload
+            result = job.payload["result"]
+        return path, client.get(path).text, result
+
+    with httpx.Client(transport=httpx.MockTransport(complete)) as http:
+        groq = GroqClient("fixture-key", http)
+        path, page, result = ask("ما هي براءة الذمة", groq)
+        assert result["answer_status"] == "partial" and len(result["passages"]) == 2
+        assert result["upload_vector_lookup"] == "used"
+        assert first in page and second in page and page.count("Verified excerpt from") == 2
+        assert "do not establish every requested detail" in page
+        assert "PostgreSQL and local MiniLM and Groq" in page
+        _, page, result = ask("كم مبلغ رسوم براءة الذمة عام 2040؟", groq)
+        assert result["answer_status"] == "abstained"
+        assert "No verified source supports an answer" in page and "Verified excerpt from" not in page
+        _, page, result = ask("Orchid desk uses a violet internal pass", groq)
+        assert result["answer_status"] == "answered" and result["answer_model"] is None
+        assert "violet internal pass" in page and "Verified excerpt from" in page
+        assert calls == ["ما هي براءة الذمة", "كم مبلغ رسوم براءة الذمة عام 2040؟"]
+
+    assert change(client, public_two, "deactivate", active=1).status_code == 303
+    withdrawn = client.get(path).text
+    assert "No verified source supports an answer" in withdrawn and "Verified excerpt from" not in withdrawn
+
+
+def test_staff_policy_model_rejects_citation_to_internal_passage():
+    public = KnowledgeSource(1, 1, "Public fixture", 1, "public", "Services", None, "Applicants may submit the synthetic form at the office.")
+    internal = KnowledgeSource(2, 2, "Private fixture", 1, "internal", "Services", None, "The private fixture must stay local to the worker.")
+
+    def invalid(request):
+        assert "private fixture must stay local" not in request.content.decode()
+        answer = {"status": "answered", "citations": [{"chunk_id": 2, "excerpt": 0}]}
+        return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(answer)}}]})
+
+    with httpx.Client(transport=httpx.MockTransport(invalid)) as http, pytest.raises(
+        JobError, match="outside the authorized policy context",
+    ):
+        select_staff_policy_passages("How do I submit the form?", [public, internal], GroqClient("fixture-key", http), "demo")
 
 
 def test_staff_policy_job_resumes_and_rechecks_retired_sources(client, sessions):

@@ -287,6 +287,7 @@ def deliver_next(
     jenin_sync_root: Path | None = None,
     staff_agent_jobs_enabled: bool = False,
     analytics_reader: AnalyticsReader | None = None,
+    policy_groq: GroqClient | None = None,
     municipal_ai_settings_enabled: bool = False,
     pilot_lookback_days: int = 90,
     pilot_radius_meters: int = 150,
@@ -372,6 +373,7 @@ def deliver_next(
                 municipal_ai_settings_enabled=municipal_ai_settings_enabled,
                 jenin_municipality=jenin_answers.municipality if jenin_answers else None,
                 jenin_embeddings=jenin_answers.embeddings if jenin_answers else None,
+                policy_groq=policy_groq, policy_embeddings=knowledge_embeddings,
             )
         elif claim.kind == JENIN_SYNC and jenin_answers and jenin_sync_root:
             run_jenin_sync(sessions, claim, jenin_sync_root, jenin_answers.municipality, jenin_answers.embeddings)
@@ -481,6 +483,7 @@ def main() -> None:
                         jenin_sync_root=settings.jenin_corpus_root if settings.jenin_sync_admin_username else None,
                         staff_agent_jobs_enabled=settings.staff_agent_jobs_enabled,
                         analytics_reader=analytics,
+                        policy_groq=groq if settings.groq_api_key.get_secret_value().strip() else None,
                         municipal_ai_settings_enabled=settings.municipal_ai_settings_enabled,
                         pilot_lookback_days=settings.pilot_duplicate_lookback_days,
                         pilot_radius_meters=settings.pilot_duplicate_radius_meters,

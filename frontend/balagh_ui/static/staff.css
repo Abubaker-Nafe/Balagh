@@ -780,6 +780,7 @@ input::file-selector-button { font: inherit; padding: .45rem .65rem; border: 1px
 .policy-answer blockquote { margin: 0; line-height: 1.75; overflow-wrap: anywhere; white-space: pre-wrap; }
 .policy-answer .policy-citation { margin-top: .75rem; }
 .policy-answer .policy-citation a { font-weight: 650; }
+.policy-answer + .policy-answer, .policy-no-answer + .policy-answer, .policy-result > .field-caption + .policy-answer { margin-top: .65rem; }
 .policy-no-answer { background: #f4f7f4; padding: .75rem; border-radius: .45rem; }
 .policy-result .policy-matches-title { margin-top: 1.25rem; }
 .policy-source-list { gap: .5rem; }

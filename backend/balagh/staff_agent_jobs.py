@@ -15,16 +15,27 @@ from balagh.analytics_agent import (
     evaluate_analytics,
 )
 from balagh.analytics_db import AnalyticsReader, AnalyticsUnavailable
+from balagh.groq import GroqClient
+from balagh.jenin_answers import ANSWER_MODEL
 from balagh.jenin_embeddings import E5_VERSION, JeninEmbeddings
 from balagh.jenin_retrieval import query_vector
 from balagh.jobs import Claim, JobError
+from balagh.knowledge_ingestion import MODEL_VERSION
 from balagh.knowledge_retrieval import MAX_QUESTION_LENGTH, VectorLookup
 from balagh.management import ReportFilters
 from balagh.models import StaffUser, TelegramJob
 from balagh.municipal_ai import municipal_ai_features
 from balagh.permissions import staff_can
-from balagh.staff_policy import search_staff_sources, staff_policy_excerpt
-from balagh.triage.embeddings import EmbeddingUnavailable
+from balagh.staff_policy import (
+    MAX_POLICY_EXCERPT,
+    PolicyAnswerStatus,
+    policy_passages,
+    search_staff_sources_with_outcome,
+    select_staff_policy_passages,
+    staff_policy_excerpt,
+    staff_policy_guidance,
+)
+from balagh.triage.embeddings import EmbeddingProvider, EmbeddingUnavailable
 
 StaffAgentKind = Literal["staff_policy", "staff_analytics"]
 STAFF_AGENT_KINDS = ("staff_policy", "staff_analytics")
@@ -57,14 +68,27 @@ class StaffAgentInput(BaseModel):
     filters: ReportFilters | None = None
 
 
+class PolicyPassage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    chunk_id: int = Field(gt=0)
+    excerpt: str = Field(min_length=16, max_length=MAX_POLICY_EXCERPT)
+
+
 class PolicySearchResult(BaseModel):
     model_config = ConfigDict(extra="forbid", revalidate_instances="always")
 
     sources: list[int] = Field(max_length=8)
     cited_source: int | None = Field(default=None, gt=0)
-    excerpt: str | None = Field(default=None, min_length=16, max_length=700)
+    excerpt: str | None = Field(default=None, min_length=16, max_length=MAX_POLICY_EXCERPT)
+    passages: list[PolicyPassage] = Field(default_factory=list, max_length=3)
+    answer_status: PolicyAnswerStatus | None = None
+    answer_model: str | None = None
+    selection_unavailable: bool = False
     vector_lookup: VectorLookup = "disabled"
     embedding_model: str | None = None
+    upload_vector_lookup: VectorLookup | None = None
+    upload_embedding_model: str | None = None
 
     @model_validator(mode="after")
     def validate_citation(self):
@@ -74,6 +98,13 @@ class PolicySearchResult(BaseModel):
             raise ValueError("An excerpt requires a citation.")
         if self.cited_source is not None and self.cited_source not in self.sources:
             raise ValueError("The citation must reference a retrieved passage.")
+        selected = {(item.chunk_id, item.excerpt) for item in self.passages}
+        if len(selected) != len(self.passages) or any(item.chunk_id not in self.sources for item in self.passages):
+            raise ValueError("Every selected excerpt must cite a distinct retrieved passage.")
+        if self.passages and (self.cited_source, self.excerpt) != (self.passages[0].chunk_id, self.passages[0].excerpt):
+            raise ValueError("The first passage must match the primary citation.")
+        if self.answer_status is not None and (self.answer_status != "abstained") != bool(self.cited_source):
+            raise ValueError("The answer status must match the cited evidence.")
         return self
 
 
@@ -113,7 +144,8 @@ def staff_agent_run(session: Session, staff: StaffUser, kind: StaffAgentKind, jo
 
 def run_policy_search(
     session: Session, staff: StaffUser, question: str, jenin_municipality: str | None,
-    jenin_embeddings: JeninEmbeddings | None,
+    jenin_embeddings: JeninEmbeddings | None, groq: GroqClient | None = None,
+    upload_embeddings: EmbeddingProvider | None = None,
 ) -> PolicySearchResult:
     vector = None
     embedding_model = None
@@ -126,14 +158,49 @@ def run_policy_search(
             lookup = "unavailable"
         else:
             lookup = "used"
-    sources = search_staff_sources(session, question, staff, jenin_municipality, vector=vector)
-    answer = staff_policy_excerpt(question, sources)
+    retrieval = search_staff_sources_with_outcome(
+        session, question, staff, jenin_municipality, vector=vector, upload_embeddings=upload_embeddings,
+    )
+    sources = retrieval.sources
+    if embedding_model is None and upload_embeddings is not None:
+        embedding_model, lookup = MODEL_VERSION, retrieval.vector_lookup
+    local_answer = staff_policy_excerpt(question, sources)
+    local_guidance = staff_policy_guidance(question, sources)
+    selected = [local_answer or local_guidance] if (local_answer or local_guidance) else []
+    status: PolicyAnswerStatus = "answered" if local_answer else "partial" if local_guidance else "abstained"
+    answer_model = None
+    selection_unavailable = False
+    # Keep questions with a supported Internal match local. Only Public
+    # passages can enter the Groq answer-selection context.
+    local_internal = bool(selected and selected[0][1].scope == "internal")
+    if groq is not None and sources and not local_internal:
+        eligible = [source for source in sources if source.scope == "public" and policy_passages(source)]
+        if eligible:
+            answer_model = ANSWER_MODEL
+            try:
+                status, selected = select_staff_policy_passages(
+                    question, eligible, groq, staff.municipality_id,
+                )
+            except JobError:
+                # A validated local excerpt is still useful during a provider
+                # outage or quota failure. Otherwise retain the normal retries.
+                if not selected:
+                    raise
+                selection_unavailable = True
+                status = "partial"
+    answer = selected[0] if selected else None
     return PolicySearchResult(
         sources=[source.chunk_id for source in sources],
         cited_source=answer[1].chunk_id if answer else None,
         excerpt=answer[0] if answer else None,
+        passages=[PolicyPassage(chunk_id=source.chunk_id, excerpt=excerpt) for excerpt, source in selected],
+        answer_status=status,
+        answer_model=answer_model,
+        selection_unavailable=selection_unavailable,
         vector_lookup=lookup,
         embedding_model=embedding_model,
+        upload_vector_lookup=retrieval.vector_lookup if upload_embeddings is not None else None,
+        upload_embedding_model=MODEL_VERSION if upload_embeddings is not None else None,
     )
 
 
@@ -141,6 +208,7 @@ def run_staff_agent(
     sessions: sessionmaker[Session], claim: Claim, reader: AnalyticsReader | None,
     *, municipal_ai_settings_enabled: bool, jenin_municipality: str | None,
     jenin_embeddings: JeninEmbeddings | None,
+    policy_groq: GroqClient | None = None, policy_embeddings: EmbeddingProvider | None = None,
 ) -> StaffAgentResult:
     try:
         scope = StaffAgentScope.model_validate(claim.payload.get("scope"))
@@ -159,7 +227,8 @@ def run_staff_agent(
                 if not features.staff_policy_search:
                     raise JobError("Policy search is paused by the municipality.", retryable=False)
                 return PolicySearchResult.model_validate(
-                    run_policy_search(session, staff, request.question, jenin_municipality, jenin_embeddings)
+                    run_policy_search(session, staff, request.question, jenin_municipality, jenin_embeddings,
+                                      policy_groq, policy_embeddings)
                 )
             try:
                 return AnalyticsOutcome.model_validate(evaluate_analytics(
@@ -190,8 +259,15 @@ def finish_staff_agent(session: Session, job: TelegramJob, result: StaffAgentRes
         else:
             payload["result"] = result.model_dump(mode="json")
             if isinstance(result, PolicySearchResult) and result.embedding_model:
-                payload["provider"] = "PostgreSQL and local E5"
+                if result.embedding_model == E5_VERSION:
+                    model_name = "E5/MiniLM" if result.upload_embedding_model else "E5"
+                else:
+                    model_name = "MiniLM"
+                payload["provider"] = f"PostgreSQL and local {model_name}"
                 payload["model"] = result.embedding_model
+            if isinstance(result, PolicySearchResult) and result.answer_model:
+                payload["provider"] += " and Groq"
+                payload["model"] = result.answer_model
     if job.kind == "staff_analytics" and scope and request:
         audit_analytics(
             session, scope.municipality_id, scope.staff_id, request.question,
