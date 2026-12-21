@@ -35,6 +35,8 @@ from balagh.staff import (
     DatabaseSession,
     PageReviewer,
     Reviewer,
+    get_page_reviewer,
+    get_reviewer,
     require_action,
     scoped_department,
     templates,
@@ -44,7 +46,9 @@ from balagh.staff_accounts import admin_change
 from balagh.staff_agent_jobs import (
     PolicyPassage,
     PolicySearchResult,
+    finish_staff_agent,
     queue_staff_agent,
+    run_policy_search,
     staff_agent_run,
 )
 from balagh.staff_policy import (
@@ -161,13 +165,22 @@ def search_sources(
     request: Request, session: DatabaseSession, reviewer: Reviewer,
     csrf_token: Annotated[str, Form()],
     question: Annotated[str, Form(min_length=1, max_length=MAX_QUESTION_LENGTH)],
+    fragment: bool = False,
 ):
     require_policy_search(request, session, reviewer)
     verify_csrf(request, csrf_token)
-    if request.app.state.staff_agent_jobs_enabled:
-        job_id = queue_staff_agent(session, reviewer, "staff_policy", question).id
+    if request.app.state.staff_agent_jobs_enabled or fragment:
+        job = queue_staff_agent(session, reviewer, "staff_policy", question)
+        if not request.app.state.staff_agent_jobs_enabled:
+            # Preserve the synchronous search mode while providing a scoped run
+            # reference that the assistant can reload after navigation.
+            result = run_policy_search(session, reviewer, question, request.app.state.jenin_policy_municipality, None)
+            job.state, job.attempts, job.sent_at = "sent", 1, datetime.now(UTC)
+            finish_staff_agent(session, job, result)
+        job_id = job.id
         session.commit()
-        return RedirectResponse(f"/staff/knowledge/search/runs/{job_id}", status_code=303)
+        suffix = "?fragment=true" if fragment else ""
+        return RedirectResponse(f"/staff/knowledge/search/runs/{job_id}{suffix}", status_code=303)
     sources = search_staff_sources(session, question, reviewer, request.app.state.jenin_policy_municipality)
     answer = staff_policy_excerpt(question, sources)
     guidance = staff_policy_guidance(question, sources) if answer is None else None
@@ -180,7 +193,12 @@ def search_sources(
 
 
 @router.get("/search/runs/{job_id:int}")
-def policy_search_run(request: Request, session: DatabaseSession, reviewer: PageReviewer, job_id: int):
+def policy_search_run(
+    request: Request, session: DatabaseSession, job_id: int, fragment: bool = False,
+):
+    # A background fetch must not set the sign-in return destination to an
+    # earlier user's run when a session expires or the user signs out.
+    reviewer = get_reviewer(request, session) if fragment else get_page_reviewer(request, session)
     require_policy_search(request, session, reviewer)
     job = staff_agent_run(session, reviewer, "staff_policy", job_id)
     sources = []
@@ -204,7 +222,8 @@ def policy_search_run(request: Request, session: DatabaseSession, reviewer: Page
             answers = [(item.excerpt, by_id[item.chunk_id]) for item in passages]
         answer_status = (result.answer_status or "answered") if answers else "abstained"
         selection_unavailable = result.selection_unavailable
-    return templates.TemplateResponse(request, "knowledge_search.html", {
+    template = "policy_search_result.html" if fragment else "knowledge_search.html"
+    return templates.TemplateResponse(request, template, {
         "reviewer": reviewer, "job": job, "question": question, "sources": sources, "answers": answers,
         "answer_status": answer_status, "selection_unavailable": selection_unavailable,
         **knowledge_scope(request, session, reviewer),

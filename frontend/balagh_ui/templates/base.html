@@ -36,7 +36,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Balagh{% endblock %}</title>
-  <link rel="stylesheet" href="/static/staff.css?v=11">
+  <link rel="stylesheet" href="/static/staff.css?v=12">
+  {% if request.state.policy_assistant_context %}<link rel="stylesheet" href="/static/policy-assistant.css?v=1">{% endif %}
   {% block extra_head %}{% endblock %}
 </head>
 <body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">
@@ -59,7 +60,7 @@
               History
             </a>
           </div>
-          {% if staff_can(reviewer, "view_workload") or staff_can(reviewer, "view_map") or (request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge")) %}
+          {% if staff_can(reviewer, "view_workload") or staff_can(reviewer, "view_map") %}
           <div class="nav-group">
             <p>Insights</p>
             {% if staff_can(reviewer, "view_workload") %}
@@ -69,9 +70,6 @@
             {% endif %}
             {% if staff_can(reviewer, "view_map") %}
             <a href="/staff/map"{% if request.url.path == '/staff/map' %} aria-current="page"{% endif %}>Report map</a>
-            {% endif %}
-            {% if request.app.state.knowledge_base_enabled and staff_can(reviewer, "search_knowledge") %}
-            <a href="/staff/knowledge/search"{% if request.url.path == '/staff/knowledge/search' %} aria-current="page"{% endif %}>Search policies</a>
             {% endif %}
           </div>
           {% endif %}
@@ -110,8 +108,10 @@
   </header>
   <script src="/static/workspace-menu.js" defer></script>
   {% endif %}
-  <main id="main-content" class="{{ 'workspace-main' if reviewer else 'sign-in-layout' }}">
+  <main id="main-content" class="{{ 'workspace-main' if reviewer else 'sign-in-layout' }}{% if request.state.policy_assistant_context %} has-policy-assistant{% endif %}">
     {% block content %}{% endblock %}
   </main>
+  {% if request.state.policy_assistant_context %}{% include "policy_assistant.html" %}{% endif %}
+  <script src="/static/policy-assistant.js?v=1" defer></script>
 </body>
 </html>

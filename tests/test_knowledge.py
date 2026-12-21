@@ -38,6 +38,7 @@ from balagh.models import (
     MunicipalAISettings,
     MunicipalAudit,
     Municipality,
+    Report,
     StaffUser,
     TelegramJob,
 )
@@ -277,6 +278,80 @@ def test_staff_policy_model_rejects_citation_to_internal_passage():
         JobError, match="outside the authorized policy context",
     ):
         select_staff_policy_passages("How do I submit the form?", [public, internal], GroqClient("fixture-key", http), "demo")
+
+
+@pytest.mark.parametrize("queued", (False, True))
+def test_policy_assistant_fragment_and_shared_page_permissions(client, chat, sessions, queued):
+    client.app.state.staff_agent_jobs_enabled = queued
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    chat.submit("roads")
+    with sessions() as session:
+        report_id = session.scalar(select(Report.id))
+        roads_id = session.scalar(select(Department.id).where(Department.code == "roads"))
+        water_id = session.scalar(select(Department.id).where(Department.code == "water"))
+        staff_id = session.scalar(select(StaffUser.id))
+    question = "هل البوت يصدر رخصة؟"
+    answer = "لا؛ يشرح المتطلبات المنشورة فقط."
+    document = upload(client, title="Synthetic FAQ", file=(
+        "faq.md", f"## أسئلة شائعة\nس: {question}\nج: {answer}".encode(), "text/markdown",
+    ))
+    private = upload(client, title="Water internal", access="internal", department=water_id,
+                     file=txt("The Orchid desk issues a private violet permit."))
+    finish_indexing(sessions)
+    assert change(client, document, "activate", confirmed=True).status_code == 303
+    assert change(client, private, "activate").status_code == 303
+    queue = client.get("/staff?category=roads")
+    for page in (queue, client.get(f"/staff/reports/{report_id}"), client.get("/staff/history"), client.get("/staff/knowledge")):
+        assert page.status_code == 200
+        assert 'id="policy-assistant-open"' in page.text and 'id="policy-assistant"' in page.text
+    assert 'href="/staff/knowledge/search"' not in queue.text
+    path = "/staff/knowledge/search?fragment=true"
+    response = client.post(path, data={"question": question, "csrf_token": csrf(queue)}, follow_redirects=False)
+    assert response.status_code == 303
+    fragment = response.headers["location"]
+    run = fragment.split("?")[0]
+    assert fragment.endswith("?fragment=true")
+    if queued:
+        assert 'data-state="pending"' in client.get(fragment).text
+        while deliver_next(sessions, FakeTelegram(), staff_agent_jobs_enabled=True):
+            pass
+    result = client.get(fragment)
+    assert result.status_code == 200 and 'data-state="sent"' in result.text
+    assert f'<blockquote dir="auto">{answer}</blockquote>' in result.text
+    assert "Verified excerpt from" in result.text and "Matching sources" in result.text
+    assert 'id="policy-assistant"' not in result.text
+    assert answer in client.get(run).text  # Existing bookmarked search run still works.
+    with sessions() as session:
+        job = session.get_one(TelegramJob, int(run.rsplit("/", 1)[1]))
+        assert job.state == "sent" and "input" not in job.payload
+        private_chunk = session.scalar(select(KnowledgeChunk.id).join(KnowledgeVersion).where(
+            KnowledgeVersion.access_scope == "internal",
+        ))
+    with sessions.begin() as session:
+        staff = session.get_one(StaffUser, staff_id)
+        staff.role, staff.department_id = "head", roads_id
+    assert 'id="policy-assistant-open"' in client.get("/staff").text
+    assert client.get(fragment).status_code == 404  # Old Admin run cannot cross a scope change.
+    assert client.get(f"/staff/knowledge/sources/{private_chunk}").status_code == 404
+    with sessions.begin() as session:
+        staff = session.get_one(StaffUser, staff_id)
+        staff.role, staff.department_id = "employee", roads_id
+    assert 'id="policy-assistant-open"' in client.get("/staff").text
+    with sessions.begin() as session:
+        session.add(MunicipalAISettings(municipality_id="demo", staff_policy_search=False))
+    assert 'id="policy-assistant-open"' not in client.get("/staff").text
+    assert client.get(fragment).status_code == 403
+    assert client.post(path, data={"question": question, "csrf_token": csrf(queue)}).status_code == 403
+    with sessions.begin() as session:
+        session.get_one(MunicipalAISettings, "demo").staff_policy_search = True
+        staff = session.get_one(StaffUser, staff_id)
+        staff.role, staff.department_id = "reviewer", None
+    assert 'id="policy-assistant-open"' not in client.get("/staff").text
+    assert client.get(fragment).status_code == 403
+    assert client.post("/staff/logout", data={"csrf_token": csrf(client.get("/staff"))}).status_code == 200
+    assert client.get(fragment, follow_redirects=False).status_code == 401
+    assert client.post(path, data={"question": question, "csrf_token": csrf(queue)}).status_code == 401
 
 
 def test_staff_policy_job_resumes_and_rechecks_retired_sources(client, sessions):

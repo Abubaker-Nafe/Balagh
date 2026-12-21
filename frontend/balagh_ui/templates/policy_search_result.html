@@ -1,6 +1,6 @@
 {% set state = job.state if job else 'sent' if question else 'idle' %}
 <section id="policy-search-result" class="panel detail-panel policy-result" data-state="{{ state }}"
-         {% if job %}data-run-url="{{ request.url.path }}"{% endif %} aria-live="polite"{% if state == 'idle' %} hidden{% endif %}>
+         {% if job %}data-run-url="/staff/knowledge/search/runs/{{ job.id }}"{% endif %} aria-live="polite"{% if state == 'idle' %} hidden{% endif %}>
   {% if state in ('pending', 'sending') %}
   <div class="policy-search-status" role="status">
     <span class="policy-spinner" aria-hidden="true"></span>

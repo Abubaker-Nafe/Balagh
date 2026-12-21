@@ -287,6 +287,10 @@ Candidate: `bf6076a7ce5bbe599cdf1c16a5799f2c9536c648` with approved uncommitted 
 | FR-57/58 | Pass | Prior scoped Q&A checks retained. Staff job 413 cited 89, unsupported 414 abstained. Fresh Telegram FAQ job 418 Sent with real receipt and cited 89 after HTML formatting change. Previous two citations and both fallbacks re-rendered correctly. Direct client visual appearance not independently observed. |
 | FR-43 | Pass | Earlier pins/management acceptance retained. Controlled tile failure and retry passed in actual Chrome with 15 intercepted requests each. Real provider is unresolved placeholder; approved URL and real test remain in P15. |
 
+## 2026-12-21 P15 map provider check
+
+FR-43 retains its prior Pass. Authenticated Render Chrome confirmed that the map has pins and hotspots with blank tile configuration. Local Chrome and disposable synthetic Jenin reports successfully loaded real OpenStreetMap tiles with attribution, pin navigation and date filters. A controlled outage and retry passed. The local configuration is corrected. P15 still requires approved hosted tile-provider activation and live map acceptance. See [progress evidence](PROGRESS.md#2026-12-21-p15-report-map-and-staff-workflow-check).
+
 ## Current SRS v3.5 requirement count
 
 The formal baseline is 64 FR IDs and 18 NFR IDs. This count supersedes the earlier status snapshot above. It counts each formal ID once. The Proposal requirements overlap these IDs where applicable and also retain their own [audit rows](../BALAGH_REQUIREMENTS_AUDIT.md). E2E and negative authorization identifiers are acceptance scenarios. The five demo phases and the pilot rows P1 through P18, with P8 split into P8A and P8B, are tracked separately.

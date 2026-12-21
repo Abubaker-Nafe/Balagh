@@ -1,0 +1,26 @@
+<button id="policy-assistant-open" class="policy-assistant-launch primary-button" type="button"
+        aria-haspopup="dialog" aria-controls="policy-assistant" aria-expanded="false">
+  <span class="policy-assistant-icon" aria-hidden="true"></span> Policy Assistant
+</button>
+<dialog id="policy-assistant" class="policy-assistant" aria-labelledby="policy-assistant-title"
+        data-context="{{ request.state.policy_assistant_context }}">
+  <header class="policy-assistant-header">
+    <div>
+      <h2 id="policy-assistant-title">Policy Assistant</h2>
+      <p>{{ request.state.policy_assistant_municipality }} · Staff knowledge</p>
+    </div>
+    <button id="policy-assistant-close" class="policy-assistant-close" type="button" aria-label="Close Policy Assistant">×</button>
+  </header>
+  <div id="policy-assistant-conversation" class="policy-conversation" role="log" aria-label="Policy conversation" aria-live="polite">
+    <p class="policy-assistant-welcome">Ask about municipal policies and procedures. Answers include verified sources available to your staff account.</p>
+  </div>
+  <form id="policy-assistant-form" class="policy-composer" method="post" action="/staff/knowledge/search?fragment=true">
+    <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
+    <label for="policy-assistant-question">Your question</label>
+    <div class="policy-composer-controls">
+      <textarea id="policy-assistant-question" name="question" rows="2" maxlength="600" dir="auto"
+                placeholder="Ask about a policy…" required autofocus></textarea>
+      <button class="primary-button policy-send" type="submit">Send</button>
+    </div>
+  </form>
+</dialog>

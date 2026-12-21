@@ -26,6 +26,7 @@ from balagh.models import (
     Department,
     Draft,
     MunicipalAudit,
+    Municipality,
     Report,
     ReportEvent,
     ReportPhoto,
@@ -34,6 +35,7 @@ from balagh.models import (
     StaffUser,
     TelegramJob,
 )
+from balagh.municipal_ai import municipal_ai_features
 from balagh.permissions import report_scope, staff_can
 from balagh.report_provenance import report_input_provenance
 from balagh.report_workflow import (
@@ -86,12 +88,13 @@ def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
     record = None
     if token_hash is not None:
         record = session.execute(
-            select(StaffSession, StaffUser, Department.municipality_id)
+            select(StaffSession, StaffUser, Department.municipality_id, Municipality.name)
             .outerjoin(StaffUser, StaffUser.id == StaffSession.staff_id)
             .outerjoin(Department, Department.id == StaffUser.department_id)
+            .outerjoin(Municipality, Municipality.id == StaffUser.municipality_id)
             .where(StaffSession.token_hash == token_hash)
         ).one_or_none()
-    issued, staff, department_municipality = record if record is not None else (None, None, None)
+    issued, staff, department_municipality, municipality_name = record if record is not None else (None, None, None, None)
     now = datetime.now(UTC)
     if issued is None or issued.revoked_at is not None or issued.expires_at <= now:
         links = request.app.state.website_links
@@ -118,6 +121,13 @@ def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
         staff.role == "reviewer" and staff.municipality_id == DEMO_MUNICIPALITY
     ):
         raise HTTPException(status_code=403, detail="Staff access is required.")
+    if request.app.state.knowledge_base_enabled and staff_can(staff, "search_knowledge"):
+        features = municipal_ai_features(session, staff.municipality_id, request.app.state.municipal_ai_settings_enabled)
+        if features.staff_policy_search:
+            # Bind browser conversation metadata to this sign-in and current scope.
+            scope = f"{token_hash}:{staff.id}:{staff.municipality_id}:{staff.role}:{staff.department_id}"
+            request.state.policy_assistant_context = sha256(scope.encode()).hexdigest()
+            request.state.policy_assistant_municipality = municipality_name
     return staff
 
 
