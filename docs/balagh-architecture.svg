@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1520 514" width="1520" height="514" font-family="Inter, Arial, sans-serif" role="img" aria-labelledby="title desc">
+  <title id="title">Balagh system architecture</title>
+  <desc id="desc">Telegram and the website connect to FastAPI on Render. Supabase stores reports, media and jobs. The worker runs E5 locally and sends Telegram replies and alerts. Both the API and worker can call Groq.</desc>
+  <rect width="1520" height="514" fill="#112a37" rx="26"/>
+  <g transform="translate(40 12)">
+    <path d="M311 90H461M311 395H382V132H461M870 90H1048M1244 152V334M1048 395H870M665 152V334" fill="none" stroke="#66e3c2" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <g>
+      <g transform="translate(0 28) scale(1)">
+        <rect x="0" y="0" width="311" height="125" fill="#ffffff" rx="17"/>
+        <g transform="translate(31.5 36.5) scale(1.0625)">
+          <path d="M6 7h36v28H21L10 43v-8H6ZM14 17h20M14 25h13" fill="none" stroke="#112a37" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <text x="107" y="53" font-size="30" font-weight="725" fill="#112a37" text-anchor="start">Telegram</text>
+        <text x="107" y="91" font-size="23" font-weight="515" fill="#112a37" text-anchor="start">Bot API</text>
+      </g>
+      <g transform="translate(0 333) scale(1)">
+        <rect x="0" y="0" width="311" height="125" fill="#ffffff" rx="17"/>
+        <g transform="translate(31.5 36.5) scale(1.0625)">
+          <path d="M4 6h40v28H4ZM24 34v8m-10 0h20M13 16h14M13 23h21" fill="none" stroke="#112a37" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <text x="107" y="53" font-size="30" font-weight="725" fill="#112a37" text-anchor="start">Website</text>
+        <text x="107" y="91" font-size="23" font-weight="515" fill="#112a37" text-anchor="start">React + Vite</text>
+      </g>
+    </g>
+    <g>
+      <g transform="translate(461 28) scale(1)">
+        <rect x="0" y="0" width="409" height="125" fill="#66e3c2" rx="17"/>
+        <g transform="translate(31.5 36.5) scale(1.0625)">
+          <path d="M3 19L24 6l21 13H3M7 39h34M4 44h40M10 23v12m9-12v12m10-12v12m9-12v12" fill="none" stroke="#112a37" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <text x="107" y="53" font-size="30" font-weight="725" fill="#112a37" text-anchor="start">Render</text>
+        <text x="107" y="91" font-size="23" font-weight="515" fill="#112a37" text-anchor="start">Python · FastAPI</text>
+      </g>
+    </g>
+    <g>
+      <g transform="translate(1048 28) scale(1)">
+        <rect x="0" y="0" width="392" height="125" fill="#ffffff" rx="17"/>
+        <g transform="translate(31.5 36.5) scale(1.0625)">
+          <path d="M6 12a18 7 0 1036 0 18 7 0 10-36 0M6 12v24a18 7 0 0036 0V12M6 24a18 7 0 0036 0" fill="none" stroke="#112a37" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <text x="107" y="53" font-size="30" font-weight="725" fill="#112a37" text-anchor="start">Supabase</text>
+        <text x="107" y="91" font-size="23" font-weight="515" fill="#112a37" text-anchor="start">Postgres + Storage</text>
+      </g>
+    </g>
+    <g>
+      <g transform="translate(1048 333) scale(1)">
+        <rect x="0" y="0" width="392" height="125" fill="#66e3c2" rx="17"/>
+        <g transform="translate(31.5 36.5) scale(1.0625)">
+          <path d="M8 14h32M8 34h32M23 14a6 6 0 11-12 0 6 6 0 0112 0M37 34a6 6 0 11-12 0 6 6 0 0112 0" fill="none" stroke="#112a37" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <text x="107" y="53" font-size="30" font-weight="725" fill="#112a37" text-anchor="start">Worker</text>
+        <text x="107" y="91" font-size="23" font-weight="515" fill="#112a37" text-anchor="start">Python + local E5</text>
+      </g>
+    </g>
+    <g>
+      <g transform="translate(461 333) scale(1)">
+        <rect x="0" y="0" width="409" height="125" fill="#ffc95c" rx="17"/>
+        <g transform="translate(31.5 36.5) scale(1.0625)">
+          <path d="M26 4L9 28h13l-1 16 18-25H26Z" fill="none" stroke="#112a37" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round"/>
+        </g>
+        <text x="107" y="53" font-size="30" font-weight="725" fill="#112a37" text-anchor="start">Groq</text>
+        <text x="107" y="91" font-size="23" font-weight="515" fill="#112a37" text-anchor="start">Hosted models</text>
+      </g>
+    </g>
+    <path d="M1110 331V293H788V202H109V156" fill="none" stroke="#adc7cb" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <path d="M97 168l12-12 12 12" fill="none" stroke="#adc7cb" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="166" y="180" width="203" height="42" fill="#112a37" rx="0"/>
+    <text x="267" y="207" font-size="22" font-weight="630" fill="#ffffff" text-anchor="middle">Replies + alerts</text>
+    <text x="385" y="61" font-size="21" font-weight="630" fill="#66e3c2" text-anchor="middle">Webhook</text>
+    <text x="957" y="61" font-size="21" font-weight="630" fill="#66e3c2" text-anchor="middle">Read / write</text>
+    <text x="527" y="258" font-size="22" font-weight="630" fill="#66e3c2" text-anchor="middle">Voice · analytics</text>
+    <text x="1342" y="250" font-size="23" font-weight="630" fill="#66e3c2" text-anchor="middle">Jobs</text>
+    <text x="958" y="369" font-size="22" font-weight="630" fill="#66e3c2" text-anchor="middle">AI calls</text>
+  </g>
+</svg>
