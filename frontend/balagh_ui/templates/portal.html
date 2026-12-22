@@ -1,0 +1,64 @@
+{# Public citizen and staff entry point, with Arabic-first navigation and an English version. #}
+{% set ar = language == "ar" %}
+<!doctype html>
+<html lang="{{ language }}" dir="{{ 'rtl' if ar else 'ltr' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{ 'بلّغ عن مشكلة بلدية وتابع بلاغك عبر تيليجرام.' if ar else 'Report a municipal issue and track your report through Telegram.' }}">
+  <title>{{ 'بلاغ | خدمات بلدية جنين' if ar else 'Balagh | Jenin municipal services' }}</title>
+  <link rel="stylesheet" href="/static/portal.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">{{ 'تجاوز إلى المحتوى الرئيسي' if ar else 'Skip to main content' }}</a>
+  <header class="portal-header">
+    <div class="portal-frame portal-header-inner">
+      <a class="portal-brand" href="/?lang={{ language }}" aria-label="{{ 'بلاغ، الصفحة الرئيسية' if ar else 'Balagh home' }}">
+        <span class="brand-name">{{ 'بلاغ' if ar else 'Balagh' }}<span class="brand-dot" aria-hidden="true"></span></span>
+        <span class="brand-municipality">{{ 'بلدية جنين' if ar else 'Jenin Municipality' }}</span>
+      </a>
+      <nav class="portal-navigation" aria-label="{{ 'التنقل الرئيسي' if ar else 'Main navigation' }}">
+        <a class="staff-link" href="{{ staff_url }}">{{ ('لوحة الموظفين' if staff_signed_in else 'دخول الموظفين') if ar else ('Staff workspace' if staff_signed_in else 'Staff sign-in') }}</a>
+        <a class="language-link" href="/?lang={{ 'en' if ar else 'ar' }}" lang="{{ 'en' if ar else 'ar' }}" hreflang="{{ 'en' if ar else 'ar' }}">{{ 'English' if ar else 'العربية' }}</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="portal-frame" id="main-content">
+    <section class="portal-hero" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="hero-service">{{ 'خدمات بلدية جنين' if ar else 'Jenin municipal services' }}</p>
+        <h1 id="hero-title"><span>{{ 'أبلغ عن مشكلة' if ar else 'Report an issue' }}</span><span>{{ 'في حيّك.' if ar else 'in your neighborhood.' }}</span></h1>
+        <p class="hero-description">{{ 'صف المشكلة وحدّد موقعها عبر تيليجرام. يصلك رقم مرجعي لمتابعة البلاغ لدى البلدية.' if ar else 'Describe the problem and share its location through Telegram. Receive a reference number to track your report with the municipality.' }}</p>
+        <div class="portal-actions">
+          <a class="portal-button primary-action" href="{{ telegram_url }}">
+            {{ 'تقديم بلاغ عبر تيليجرام' if ar else 'Report an issue on Telegram' }}<span class="external-arrow" aria-hidden="true">↗</span>
+          </a>
+          <a class="portal-button secondary-action" href="{{ telegram_url }}" aria-label="{{ 'افتح بوت بلاغ واختر بلاغاتي لمتابعة البلاغ' if ar else 'Open the Balagh bot and choose My reports' }}">{{ 'متابعة بلاغ' if ar else 'Track a report' }}</a>
+        </div>
+        <a class="question-link" href="{{ telegram_url }}" aria-label="{{ 'افتح بوت بلاغ واختر اسأل البلدية' if ar else 'Open the Balagh bot and choose Ask the municipality' }}">
+          {{ 'اسأل البلدية عن الخدمات والإجراءات' if ar else 'Ask the municipality about services and procedures' }}<span class="external-arrow" aria-hidden="true">↗</span>
+        </a>
+      </div>
+      <div class="hero-visual">
+        <img src="/static/portal-neighborhood.webp" width="1200" height="900" alt="{{ 'رسم توضيحي لحيّ سكني مع دبوس تحديد الموقع' if ar else 'Illustration of a neighborhood with a location pin' }}" fetchpriority="high">
+      </div>
+    </section>
+
+    <section class="portal-steps" aria-label="{{ 'كيفية تقديم البلاغ' if ar else 'How to submit a report' }}">
+      <article>
+        <h2><span class="step-number" aria-hidden="true">01</span>{{ 'صف المشكلة' if ar else 'Describe the issue' }}</h2>
+        <p>{{ 'اختر التصنيف وأرسل وصفاً نصياً أو صوتياً. يمكنك إضافة حتى ثلاث صور.' if ar else 'Select a category, send a text or voice description, and attach up to three photos.' }}</p>
+      </article>
+      <article>
+        <h2><span class="step-number" aria-hidden="true">02</span>{{ 'حدّد الموقع' if ar else 'Share the location' }}</h2>
+        <p>{{ 'أرسل دبوساً على الخريطة أو اكتب الشارع ومعلماً قريباً.' if ar else 'Share a map pin or enter the street and a nearby landmark.' }}</p>
+      </article>
+      <article>
+        <h2><span class="step-number" aria-hidden="true">03</span>{{ 'تابع بلاغك' if ar else 'Follow your report' }}</h2>
+        <p>{{ 'احتفظ بالرقم المرجعي وتابع حالة بلاغك وإشعارات تيليجرام.' if ar else 'Keep your reference number and follow status updates and Telegram notifications.' }}</p>
+      </article>
+    </section>
+  </main>
+</body>
+</html>

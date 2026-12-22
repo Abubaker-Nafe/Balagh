@@ -12,6 +12,7 @@ The pilot addresses municipal services in Jenin, Palestine, with an Arabic-first
 
 ## Try Balagh
 
+- Open the [local public portal](http://127.0.0.1:8000/) to choose staff sign-in or launch the citizen Telegram bot. The homepage supports Arabic and English.
 - Open the [Telegram bot — @balagh_bot_bot](https://t.me/balagh_bot_bot) and send `/start` in a private chat to submit or track a report, or ask about approved municipal information.
 - Sign in to the [staff dashboard](https://balagh-kh1c.onrender.com/staff) with an authorized staff account.
 - The [API health endpoint](https://balagh-kh1c.onrender.com/health) returns HTTP 200 when the API can reach PostgreSQL.

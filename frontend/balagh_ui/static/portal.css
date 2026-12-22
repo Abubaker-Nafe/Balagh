@@ -1,0 +1,98 @@
+/* Public homepage styles are isolated from staff and citizen dashboard layouts. */
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/static/portal-arabic-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Sans Arabic";
+  src: url("/static/portal-arabic-700.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --background: #f2f7f5;
+  --ink: #14312e;
+  --teal: #07534f;
+  --accent: #10766e;
+  --accent-hover: #075b54;
+  --muted: #526e66;
+  --border: #d5e4df;
+  background: var(--background);
+  color: var(--ink);
+  font-family: "Segoe UI", system-ui, Arial, sans-serif;
+  line-height: 1.65;
+}
+html[lang="ar"] { font-family: "IBM Plex Sans Arabic", Tahoma, "Segoe UI", sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; }
+a { color: inherit; text-underline-offset: .25em; }
+a:focus-visible { outline: 3px solid #209489; outline-offset: 5px; border-radius: .35rem; }
+h1, h2, p { margin: 0; }
+.portal-frame { width: min(100% - 2 * clamp(1.25rem, 5.5vw, 5rem), 82rem); margin-inline: auto; }
+.skip-link { position: absolute; inset-block-start: .6rem; inset-inline-start: 1rem; z-index: 2; padding: .65rem 1rem; background: white; transform: translateY(-160%); }
+.skip-link:focus { transform: translateY(0); }
+.portal-header { border-bottom: 1px solid var(--border); }
+.portal-header-inner { min-height: 4.625rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.portal-brand { display: inline-flex; gap: .8rem; align-items: baseline; text-decoration: none; color: var(--teal); white-space: nowrap; }
+.brand-name { font-size: 1.9rem; font-weight: 700; line-height: 1; letter-spacing: -.045em; }
+html[lang="ar"] .brand-name { font-size: 2.1rem; letter-spacing: 0; }
+.brand-dot { display: inline-block; width: .35rem; height: .35rem; margin-inline-start: .18rem; border-radius: 50%; background: #6db6a7; }
+.brand-municipality { color: var(--muted); font-size: .83rem; }
+.portal-navigation { display: flex; gap: clamp(.7rem, 2.1vw, 1.4rem); align-items: center; font-size: .94rem; font-weight: 700; }
+.staff-link { color: var(--teal); text-decoration: none; padding-block: .55rem; }
+.staff-link:hover { text-decoration: underline; }
+.language-link { display: inline-flex; justify-content: center; align-items: center; min-height: 2.75rem; min-width: 5rem; padding: .4rem .85rem; border: 1px solid #a6c4bb; border-radius: .6rem; background: #fff; color: var(--teal); text-decoration: none; }
+.language-link:hover { background: #e4f2ed; }
+.portal-hero { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: clamp(2rem, 6vw, 6rem); align-items: center; padding-block: clamp(3.5rem, 7vw, 6.3rem); min-height: 36rem; }
+.hero-copy { min-width: 0; }
+.hero-service { color: var(--accent); font-size: .98rem; font-weight: 700; margin-block-end: 1.15rem; }
+.hero-copy h1 { color: var(--teal); font-size: clamp(3.1rem, 5.5vw, 5.35rem); font-weight: 700; line-height: 1.14; letter-spacing: -.045em; }
+.hero-copy h1 span { display: block; }
+.hero-copy h1 span:last-child { color: var(--ink); }
+html[lang="ar"] .hero-copy h1 { font-size: clamp(3.45rem, 6.3vw, 5.5rem); letter-spacing: -.035em; line-height: 1.23; }
+.hero-description { max-width: 33rem; margin-block-start: 1.55rem; color: var(--muted); font-size: clamp(1.05rem, 1.5vw, 1.27rem); line-height: 1.8; }
+.portal-actions { display: flex; flex-wrap: wrap; gap: .7rem; margin-block-start: 1.75rem; align-items: stretch; }
+.portal-button { display: inline-flex; align-items: center; justify-content: center; gap: .55rem; min-height: 3.15rem; padding: .65rem 1.15rem; border-radius: .7rem; font-size: .99rem; font-weight: 700; text-decoration: none; transition: background-color .15s, border-color .15s; }
+.primary-action { background: var(--accent); color: white; border: 1px solid var(--accent); }
+.primary-action:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.secondary-action { background: transparent; border: 1px solid #bcd2cb; color: var(--teal); }
+.secondary-action:hover { background: #dfefe9; border-color: #8ab5a8; }
+.external-arrow { flex: none; font: 700 1.05rem/1 "Segoe UI Symbol", "Segoe UI", sans-serif; }
+.question-link { display: inline-flex; align-items: center; gap: .65rem; color: var(--teal); margin-block-start: 1.45rem; min-height: 2.75rem; font-weight: 700; text-decoration: none; }
+.question-link:hover { text-decoration: underline; }
+.hero-visual { display: flex; align-items: center; justify-content: center; min-width: 0; }
+.hero-visual img { display: block; width: min(100%, 33rem); height: auto; object-fit: contain; }
+.portal-steps { border-top: 1px solid var(--border); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(1.3rem, 4vw, 4rem); padding-block: 1.8rem 2.5rem; }
+.portal-steps article { min-width: 0; }
+.portal-steps h2 { color: var(--teal); display: flex; align-items: baseline; gap: .65rem; font-size: 1.03rem; line-height: 1.5; font-weight: 700; }
+.step-number { font-size: .84rem; color: var(--accent); direction: ltr; font-variant-numeric: tabular-nums; }
+.portal-steps p { margin-block-start: .45rem; color: var(--muted); font-size: .92rem; line-height: 1.7; }
+/* Stack the content in reading order so the citizen actions stay near the top on mobile. */
+@media (max-width: 50rem) {
+  .portal-hero { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding-block: 2.75rem 2rem; min-height: 0; }
+  .hero-visual img { width: min(100%, 24rem); }
+  .hero-description { max-width: 32rem; }
+  .portal-steps { gap: 1.2rem; }
+}
+@media (max-width: 31rem) {
+  .portal-frame { width: calc(100% - 2rem); }
+  .portal-header-inner { min-height: 4rem; gap: .55rem; }
+  .portal-brand { gap: .35rem; flex-direction: column; align-items: flex-start; }
+  .brand-name, html[lang="ar"] .brand-name { font-size: 1.55rem; }
+  .brand-municipality { font-size: .69rem; }
+  .portal-navigation { gap: .65rem; font-size: .84rem; }
+  .language-link { min-width: 0; padding-inline: .65rem; }
+  .hero-copy h1, html[lang="ar"] .hero-copy h1 { font-size: clamp(2.6rem, 10vw, 3.25rem); }
+  .hero-description { margin-block-start: .95rem; }
+  .portal-actions { margin-block-start: 1.25rem; }
+  .portal-button { flex: 1 1 auto; }
+  .primary-action { flex-basis: 100%; }
+  .question-link { margin-block-start: 1rem; }
+  .hero-visual img { width: min(100%, 19rem); }
+  .portal-steps { grid-template-columns: 1fr; padding-block: 1.1rem 1.8rem; }
+  .portal-steps article + article { padding-block-start: 1rem; border-top: 1px solid var(--border); }
+}
+@media (prefers-reduced-motion: reduce) { .portal-button { transition: none; } }

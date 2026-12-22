@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from itsdangerous import URLSafeTimedSerializer
 from sqlalchemy import select
@@ -25,7 +25,7 @@ from balagh.intake import Update, process_update
 from balagh.knowledge_parser import MAX_FILE_BYTES
 from balagh.models import DEMO_MUNICIPALITY, Municipality
 from balagh.report_map import MapTiles
-from balagh.staff import STAFF_SESSION_LIFETIME, DatabaseSession
+from balagh.staff import STAFF_SESSION_LIFETIME, DatabaseSession, templates
 from balagh.staff import router as staff_router
 from balagh.staff_accounts import router as staff_accounts_router
 from balagh.staff_ai_settings import router as staff_ai_settings_router
@@ -195,10 +195,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": "Invalid request."})
 
-    @app.get("/")
-    def index(request: Request) -> RedirectResponse:
+    @app.get("/", response_class=HTMLResponse)
+    def index(request: Request, lang: str = "ar") -> HTMLResponse:
+        # The public portal offers both entry points without loading report data.
         target = "staff_queue" if "staff_token" in request.session else "staff_login"
-        return RedirectResponse(request.url_for(target).path, status_code=303)
+        return templates.TemplateResponse(request, "portal.html", {
+            "language": "en" if lang == "en" else "ar",
+            "staff_url": request.url_for(target).path,
+            "telegram_url": "https://t.me/balagh_bot_bot",
+            "staff_signed_in": target == "staff_queue",
+        }, headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        })
 
     @app.get("/health")
     def health(session: DatabaseSession) -> dict[str, str]:

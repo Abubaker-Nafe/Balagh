@@ -42,7 +42,7 @@ namespaces = false
 
 # Package the Jinja pages, styles, scripts and bundled Leaflet assets with the API.
 [tool.setuptools.package-data]
-balagh_ui = ["templates/*.html", "static/*.css", "static/*.js", "static/*.webp", "static/vendor/leaflet/*", "static/vendor/leaflet/images/*"]
+balagh_ui = ["templates/*.html", "static/*.css", "static/*.js", "static/*.webp", "static/*.woff2", "static/*LICENSE.txt", "static/vendor/leaflet/*", "static/vendor/leaflet/images/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
