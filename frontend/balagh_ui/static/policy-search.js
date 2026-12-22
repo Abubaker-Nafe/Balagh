@@ -1,3 +1,4 @@
+// Legacy standalone policy form uses the same durable search jobs and automatic result polling.
 const form = document.querySelector("#policy-search-form");
 const questionField = document.querySelector("#policy-question");
 const searchButton = form.querySelector("button[type='submit']");
@@ -41,6 +42,7 @@ function message(heading, body, runUrl = null) {
   }
 }
 
+// Accept and insert a same-origin result fragment for the current authenticated request.
 function renderResponse(response, html) {
   if (!response.ok) {
     const error = new Error(response.status === 401 || response.status === 403 || response.status === 404
@@ -63,6 +65,7 @@ function renderResponse(response, html) {
   return result.dataset.state;
 }
 
+// Check the existing run until completion or the time limit, ignoring superseded browser requests.
 async function poll(runUrl, requestId) {
   const deadline = Date.now() + waitLimit;
   while (requestId === activeRequest && Date.now() < deadline) {

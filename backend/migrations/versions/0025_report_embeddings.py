@@ -11,6 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Store vector cache identity using the report, model version and exact input hash.
     op.create_table(
         "report_embeddings",
         sa.Column("report_id", sa.BigInteger(), sa.ForeignKey("reports.id", ondelete="CASCADE"), primary_key=True),

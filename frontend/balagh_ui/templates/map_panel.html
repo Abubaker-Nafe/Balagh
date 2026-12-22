@@ -1,4 +1,4 @@
-{% if map.tiles.url %}
+{# Reusable map panel receives scoped marker/hotspot data and optional street-tile controls. #}{% if map.tiles.url %}
 <button class="secondary-button" id="map-show-tiles" type="button" aria-controls="report-map" hidden>{{ "عرض خريطة الشوارع" if citizen_map else "Show street map" }}</button>
 <p id="map-tile-status" class="field-caption" role="status"
    data-loading="{{ 'جارٍ تحميل خريطة الشوارع…' if citizen_map else 'Loading street map…' }}"

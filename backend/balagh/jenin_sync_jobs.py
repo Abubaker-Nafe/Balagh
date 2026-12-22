@@ -1,3 +1,4 @@
+# Durable synchronization jobs for the configured reviewed Jenin corpus.
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
@@ -17,10 +18,12 @@ JENIN_SYNC = "jenin_sync"
 SYNC_RESULT = TypeAdapter(SyncResult)
 
 
+# Identify the exact input files for a corpus synchronization run.
 def root_fingerprint(root: Path) -> str:
     return sha256(root.resolve().as_posix().encode()).hexdigest()
 
 
+# Schedule a synchronization request for the authorized municipality.
 def queue_jenin_sync(session: Session, actor: StaffUser, root: Path) -> TelegramJob:
     scope = StaffAgentScope.for_staff(actor)
     root_id = root_fingerprint(root)
@@ -49,6 +52,7 @@ def queue_jenin_sync(session: Session, actor: StaffUser, root: Path) -> Telegram
     return job
 
 
+# Execute the queued scan under its claim and record the result.
 def run_jenin_sync(
     sessions: sessionmaker[Session], claim: Claim, root: Path, municipality: str, provider: JeninEmbeddings,
 ) -> None:

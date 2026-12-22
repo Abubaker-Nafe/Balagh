@@ -1,3 +1,4 @@
+# Exercise the advisory graph, evidence validation, checkpoint retries, re-analysis and staff approval.
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from io import BytesIO

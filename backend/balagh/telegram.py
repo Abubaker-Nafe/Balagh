@@ -1,3 +1,4 @@
+# Telegram Bot API adapter for update/webhook operations, file downloads and message delivery.
 import re
 from typing import Any
 
@@ -10,6 +11,7 @@ class TelegramError(JobError):
     pass
 
 
+# Centralize token-authenticated HTTP calls and translate Telegram errors into worker-understood errors.
 class TelegramClient:
     def __init__(self, token: str, client: httpx.Client) -> None:
         self._token = token

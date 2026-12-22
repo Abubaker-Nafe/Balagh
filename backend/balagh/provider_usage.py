@@ -1,3 +1,4 @@
+# Reserve Groq requests against shared UTC limits and store usage, estimated cost and municipal attribution.
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -31,6 +32,7 @@ def token_count(value: object) -> int | None:
     return value if type(value) is int and 0 <= value <= 2_147_483_647 else None
 
 
+# Extract supported token or audio usage from the provider response.
 def usage_amounts(operation: ProviderOperation, response: dict) -> dict:
     if operation == "transcription":
         seconds = response.get("duration")
@@ -46,6 +48,7 @@ def usage_amounts(operation: ProviderOperation, response: dict) -> dict:
     }
 
 
+# Apply the configured rates when enough usage metadata is available.
 def estimate_cost(amounts: dict, rates: GroqModelRates | None) -> Decimal | None:
     if rates is None:
         return None
@@ -69,6 +72,7 @@ class GroqUsage:
         self.monthly_limit = settings.groq_monthly_request_limit
         self.rates = settings.groq_model_rates_usd
 
+    # Reserve an attempt transactionally before dispatch to enforce daily and monthly budgets.
     def reserve(self, operation: ProviderOperation, model: str) -> int:
         try:
             with self.sessions.begin() as session:
@@ -101,6 +105,7 @@ class GroqUsage:
         except DBAPIError:
             raise JobError("Groq usage could not be reserved") from None
 
+    # Finalize usage and optional cost for the reserved attempt without storing request content.
     def finish(
         self, request_id: int, operation: ProviderOperation, model: str, response: dict | None,
     ) -> None:
@@ -120,6 +125,7 @@ class GroqUsage:
             logger.warning("Groq outcome recording failed for provider_request_id=%s", request_id)
 
 
+# Aggregate the authorized municipality's provider usage for the selected month.
 def monthly_usage(session: Session, municipality_id: str, month: date):
     start = datetime(month.year, month.month, 1, tzinfo=UTC)
     end = (start.replace(day=28) + timedelta(days=4)).replace(day=1)

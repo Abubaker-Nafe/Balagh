@@ -1,3 +1,4 @@
+# FastAPI composition root for dependencies, feature settings, templates, middleware, staff/citizen routes and Telegram webhook.
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from logging import getLogger
@@ -48,6 +49,7 @@ logger = getLogger("uvicorn.error")
 HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
 
+# Build the application using validated settings, database sessions, shared security middleware and configured routers.
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings()
     session_secret = settings.staff_session_secret.get_secret_value()

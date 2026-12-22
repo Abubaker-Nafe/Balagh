@@ -1,3 +1,4 @@
+# SQLAlchemy application entities and database constraints for identities, reports, audit history, jobs and AI results.
 from datetime import datetime
 from decimal import Decimal
 from typing import Literal
@@ -124,6 +125,7 @@ class StaffUser(Base):
     active: Mapped[bool] = mapped_column(default=True, server_default=text("true"))
 
 
+# Stores server-side sessions so expiry and revocation apply to existing browser cookies.
 class StaffSession(Base):
     __tablename__ = "staff_sessions"
 
@@ -220,6 +222,7 @@ class TelegramUpdate(Base):
     )
 
 
+# Holds Telegram intake progress until the citizen confirms or cancels.
 class Draft(Base):
     __tablename__ = "report_drafts"
     __table_args__ = (
@@ -281,6 +284,7 @@ class Draft(Base):
         return self.latitude is not None or self.written_location is not None
 
 
+# Represents the durable municipal issue, official workflow state and its current assignment.
 class Report(Base):
     __tablename__ = "reports"
     __table_args__ = (
@@ -395,6 +399,7 @@ class Report(Base):
         )
 
 
+# Append-only business history for staff and citizen actions affecting a report.
 class ReportEvent(Base):
     __tablename__ = "report_events"
 
@@ -458,6 +463,7 @@ class CitizenFeedback(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+# Persists the work item, state, lease, payload and bounded retry metadata.
 class TelegramJob(Base):
     __tablename__ = "telegram_jobs"
     __table_args__ = (
@@ -546,6 +552,7 @@ class PolicyRule(Base):
     active: Mapped[bool] = mapped_column(server_default=text("true"))
 
 
+# Stores versioned advisory analysis separately from staff-approved official report fields.
 class TriageAnalysis(Base):
     __tablename__ = "triage_analyses"
 

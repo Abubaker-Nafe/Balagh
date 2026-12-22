@@ -1,3 +1,4 @@
+# Staff report status, work-question, resolution evidence and internal-note endpoints for the pilot lifecycle.
 import re
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
@@ -47,6 +48,7 @@ from balagh.staff_media import private_jpeg, require_media_signature
 router = APIRouter(prefix="/staff")
 
 
+# Start review on eligible submitted reports from the Head's currently scoped queue.
 @router.post("/queue/enter")
 def enter_head_queue(
     request: Request, session: DatabaseSession, reviewer: Reviewer,
@@ -76,6 +78,7 @@ def enter_head_queue(
     return RedirectResponse(queue_page_url(None, page, waiting=False, verification=False), status_code=303)
 
 
+# Validate uploaded repair evidence before storing a resolution attempt.
 def resolution_photo_bytes(upload: UploadFile, max_bytes: int) -> bytes:
     content = upload.file.read(max_bytes + 1)
     if len(content) > max_bytes:
@@ -231,6 +234,7 @@ def change_report_status(
     )
 
 
+# Validate the selected workflow transition, version, required reason and evidence before recording it.
 @router.post("/reports/{report_id}/workflow")
 def change_pilot_status(
     request: Request,
@@ -338,6 +342,7 @@ def change_pilot_status(
     return RedirectResponse(request.url_for("report_detail", report_id=report.id).path, status_code=303)
 
 
+# Accept a work question only from the authorized assigned employee.
 @router.post("/reports/{report_id}/work-question")
 def send_work_question(
     request: Request, session: DatabaseSession, reviewer: Reviewer, report_id: int,
@@ -358,6 +363,7 @@ def send_work_question(
     return RedirectResponse(request.url_for("report_detail", report_id=report.id).path, status_code=303)
 
 
+# Store a staff-only note using the existing report scope and audit mechanism.
 @router.post("/reports/{report_id}/notes")
 def add_internal_note(
     request: Request, session: DatabaseSession, reviewer: Reviewer, report_id: int,

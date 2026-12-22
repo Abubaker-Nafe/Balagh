@@ -1,3 +1,4 @@
+# Telegram file validation and Groq speech/vision adapters, preserving the distinction between confirmed text and observed photo evidence.
 from base64 import b64encode
 from dataclasses import dataclass
 from io import BytesIO
@@ -49,6 +50,7 @@ def checked_text(value: object, operation: str) -> str:
         raise JobError(f"{operation} returned unusable text") from None
 
 
+# Decode and validate the image bytes and permitted formats before storage or provider processing.
 def validated_photo(data: bytes, *, max_bytes: int, pilot: bool) -> bytes:
     if len(data) > max_bytes:
         raise JobError("Photo is too large", retryable=False)
@@ -76,6 +78,7 @@ def validated_photo(data: bytes, *, max_bytes: int, pilot: bool) -> bytes:
     return buffer.getvalue()
 
 
+# Coordinate Telegram downloads with the transcription and photo observation provider.
 @dataclass(frozen=True)
 class MediaProcessor:
     files: FileDownloader
@@ -96,6 +99,7 @@ class MediaProcessor:
         return validated_photo(self.files.download_file(file_id, limit), max_bytes=limit, pilot=pilot)
 
 
+# Send speech or image requests through the shared Groq service and validate their textual outputs.
 class GroqMediaProvider:
     def __init__(
         self, settings: Settings, client: httpx.Client, usage: GroqUsage | None = None,

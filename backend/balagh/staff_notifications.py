@@ -1,3 +1,4 @@
+# Administrator notification recovery views, delivery history and controlled failed-job retries.
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
@@ -44,6 +45,7 @@ def report_notifications(municipality_id: str):
     )
 
 
+# Summarize queue state and show authorized recent delivery outcomes.
 @router.get("")
 def notification_queue(
     request: Request,
@@ -127,6 +129,7 @@ def notification_queue(
     )
 
 
+# Require a failed, eligible delivery and grant a new retry budget without erasing past attempts.
 @router.post("/{job_id}/retry")
 def retry_notification(
     request: Request,

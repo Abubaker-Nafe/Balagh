@@ -1,3 +1,4 @@
+# Verify delivery attempt history, scoped notification health and authorized recovery.
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select

@@ -1,3 +1,4 @@
+# Check durable report vector reuse, exact model/input checks, and isolated semantic retry behavior.
 from datetime import UTC, datetime, timedelta
 
 import pytest

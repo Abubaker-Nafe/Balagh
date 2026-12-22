@@ -1,3 +1,4 @@
+# Convert stored analysis, processing state and provenance into the staff report's triage display.
 from pydantic import ValidationError
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session

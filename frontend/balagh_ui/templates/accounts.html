@@ -1,5 +1,5 @@
-{% extends "base.html" %}
-{% macro access_fields(role, selected_department) %}
+{# Admin account management: create staff identities with role and department and update existing access. #}{% extends "base.html" %}
+{# Reusable role/department inputs are validated by the account routes. #}{% macro access_fields(role, selected_department) %}
 <div class="form-field">
   <label>Role
     <select name="role" required>

@@ -1,3 +1,4 @@
+# Hybrid lexical and vector search over uploaded documents, with public and staff authorization applied in the query.
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -51,6 +52,7 @@ class RetrievalResult:
     vector_lookup: VectorLookup
 
 
+# Build the active-document candidate query for the caller's municipality, department and visibility.
 def source_rows(reviewer: StaffUser | None, *, municipality: str = DEMO_MUNICIPALITY):
     municipal_id = reviewer.municipality_id if reviewer else municipality
     access = KnowledgeVersion.access_scope == "public"
@@ -103,6 +105,7 @@ def get_source(
     return KnowledgeSource(*row) if row else None
 
 
+# Load only chunks that still satisfy the caller's current scope.
 def get_sources(
     session: Session, chunk_ids: list[int], reviewer: StaffUser | None = None, *,
     municipality: str = DEMO_MUNICIPALITY,
@@ -118,6 +121,7 @@ def get_sources(
     return [sources[chunk_id] for chunk_id in chunk_ids if chunk_id in sources]
 
 
+# Normalize a question into the search terms used for lexical matching.
 def terms_for(text: str) -> list[str]:
     return list(dict.fromkeys(
         term for term in search_text(text).split()
@@ -132,6 +136,7 @@ def retrieve(
     return retrieve_with_outcome(session, question, provider, reviewer, municipality=municipality).sources
 
 
+# Rank lexical and optional pgvector candidates, fuse ranks and recheck eligibility before returning passages.
 def retrieve_with_outcome(
     session: Session, question: str, provider: EmbeddingProvider | None,
     reviewer: StaffUser | None = None, *, municipality: str = DEMO_MUNICIPALITY,
@@ -199,6 +204,7 @@ def evidence_terms(text: str) -> set[str]:
     return {term.removesuffix("s") if term.isascii() and len(term) > 4 else term for term in terms_for(text)}
 
 
+# Select a source excerpt only when its text supports the normalized question terms.
 def cited_excerpt(question: str, sources: list[KnowledgeSource]) -> tuple[str, KnowledgeSource] | None:
     requested = evidence_terms(question)
     if not requested:

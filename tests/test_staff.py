@@ -1,3 +1,4 @@
+# Test staff sign-in/revocation, report queue layout/scope and routing controls.
 import re
 from datetime import UTC, datetime, timedelta
 
@@ -18,6 +19,7 @@ from balagh.staff import password_hasher
 PASSWORD = "phase-one-fixture-password"
 
 
+# Create a synthetic staff identity with the selected municipal role for authorization tests.
 def seed_staff(sessions, role="reviewer", municipality=DEMO_MUNICIPALITY):
     with sessions.begin() as session:
         if municipality != DEMO_MUNICIPALITY:
@@ -39,6 +41,7 @@ def csrf(response):
     return match.group(1)
 
 
+# Use the normal login form and its CSRF token to establish an authenticated fixture session.
 def sign_in(client):
     token = csrf(client.get("/staff/login"))
     credentials = {"username": "reviewer", "password": PASSWORD, "csrf_token": token}

@@ -1,3 +1,4 @@
+# Typed environment settings define database connections, secrets, provider models, optional features and safety limits.
 from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Literal
@@ -17,6 +18,7 @@ class GroqModelRates(BaseModel):
     audio_per_hour: RateUSD | None = None
 
 
+# Read configuration from environment variables and the ignored local .env file, validating types and ranges.
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True
@@ -66,6 +68,7 @@ class Settings(BaseSettings):
     pilot_duplicate_lookback_days: int = Field(default=90, ge=1, le=365)
     pilot_duplicate_radius_meters: int = Field(default=150, ge=1, le=5000)
 
+    # Require the usage ledger when request caps or pricing settings are provided.
     @model_validator(mode="after")
     def require_groq_usage_tracking(self):
         if not self.groq_usage_enabled and (

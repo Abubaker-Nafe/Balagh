@@ -1,3 +1,4 @@
+# Verify stale check-ins and overdue jobs while the disposable Worker is stopped and its recovery on restart.
 import os
 import re
 import subprocess

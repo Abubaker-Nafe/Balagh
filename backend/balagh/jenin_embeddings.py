@@ -1,3 +1,4 @@
+# Local CPU adapter for the pinned multilingual E5 model, with query/passage inputs and token-aware encoding.
 from pathlib import Path
 from typing import Literal, Protocol
 
@@ -19,6 +20,7 @@ class JeninEmbeddings(Protocol):
     def encode(self, kind: InputKind, texts: list[str]) -> list[list[float]]: ...
 
 
+# Load the cached tokenizer and ONNX encoder for normalized local embeddings.
 class E5Worker:
     def __init__(self, cache: Path, *, allow_download: bool = False) -> None:
         self.cache = cache

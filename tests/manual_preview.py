@@ -30,6 +30,7 @@ class FailedDelivery:
         raise TelegramError("Synthetic delivery failure", retryable=False)
 
 
+# Require the preview configuration, seed the synthetic records and start the selected preview app.
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed-only", action="store_true")

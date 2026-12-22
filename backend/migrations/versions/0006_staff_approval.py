@@ -11,6 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Keep the category-derived provisional department and captured policy separate from official staff decisions.
     op.add_column("reports", sa.Column("provisional_department_id", sa.Integer()))
     op.create_foreign_key(
         "reports_provisional_department_id_fkey",

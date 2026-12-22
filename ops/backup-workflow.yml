@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   backup:
+    # Run only in the explicitly enabled private backup repository.
     if: ${{ vars.BALAGH_BACKUP_ENABLED == 'true' && github.event.repository.private }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -48,6 +49,7 @@ jobs:
           BALAGH_BACKUP_AGE_RECIPIENT: ${{ secrets.BALAGH_BACKUP_AGE_RECIPIENT }}
           BALAGH_BACKUP_HEALTHCHECK_URL: ${{ secrets.BALAGH_BACKUP_HEALTHCHECK_URL }}
         run: python -B ops/backup_remote.py run --pg-image postgres:17
+      # Report preparation or export failure to the separately configured monitor.
       - name: Signal runner or preparation failure
         if: ${{ failure() }}
         env:

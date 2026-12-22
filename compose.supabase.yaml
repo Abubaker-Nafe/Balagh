@@ -1,7 +1,9 @@
+# Override only the database target and startup dependencies for the Supabase pilot.
 services:
   db:
     profiles: ["local-db"]
 
+  # The migration profile is invoked explicitly for approved hosted schema changes.
   migrate:
     profiles: ["migration"]
     depends_on: !reset {}

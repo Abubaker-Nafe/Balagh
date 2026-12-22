@@ -1,3 +1,4 @@
+# Package containing the Jinja templates and static assets served by FastAPI.
 from pathlib import Path
 
 _PACKAGE_DIR = Path(__file__).resolve().parent

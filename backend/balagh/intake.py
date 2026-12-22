@@ -1,3 +1,4 @@
+# Telegram update schemas and the persisted citizen draft state machine, from the main menu through report confirmation.
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -151,6 +152,7 @@ def send_menu(session: Session, chat_id: int, event_key: str, draft: Draft | Non
     )
 
 
+# Interpret menu callbacks and route to new intake, personal report tracking, citizen links or Q&A.
 def handle_menu(
     session: Session, chat_id: int, event_key: str, action: str,
     draft: Draft | None, deadline: datetime, *, pilot: bool, website_links: WebsiteLinks | None,
@@ -199,6 +201,7 @@ def handle_menu(
         queue_message(session, chat_id, event_key, responses[action])
 
 
+# Present the prompt and valid next controls for the current persisted draft state.
 def send_prompt(
     session: Session, event_key: str, draft: Draft, notice: str = ""
 ) -> None:
@@ -290,6 +293,7 @@ def send_prompt(
     queue_message(session, draft.chat_id, event_key, text, keyboard=keyboard)
 
 
+# Advance the conversation state and version so older callback buttons cannot change the current draft.
 def move_draft(draft: Draft, state: str) -> None:
     draft.state = state
     draft.version += 1
@@ -304,6 +308,7 @@ def active_draft(session: Session, chat_id: int) -> Draft | None:
     )
 
 
+# Close an inactive draft and notify its citizen when its configured deadline passes.
 def expire_if_idle(session: Session, draft: Draft | None, now: datetime) -> bool:
     if draft is None or draft.expires_at > now:
         return False
@@ -352,6 +357,7 @@ def vague_details(description: str) -> bool:
     return len(description.strip()) < 3 or description.strip(" .!?؟،").casefold() in VAGUE_DETAILS
 
 
+# Validate the description and decide whether the citizen should clarify it or continue.
 def advance_description(draft: Draft) -> None:
     if draft.has_location:
         move_draft(draft, "confirm")
@@ -372,6 +378,7 @@ def save_description(draft: Draft, description: str, *, input_method: InputMetho
     advance_description(draft)
 
 
+# Persist a voice-processing job tied to the current draft version.
 def queue_transcription(session: Session, event_key: str, draft: Draft) -> None:
     draft.transcript = None
     draft.input_method = None
@@ -407,6 +414,7 @@ def lock_chat(session: Session, chat_id: int) -> None:
     ).scalar_one()
 
 
+# Apply a completed transcript only if the draft still matches the original voice request.
 def finish_transcription(
     session: Session, job: TelegramJob, transcript: str | None, now: datetime,
 ) -> bool:
@@ -420,6 +428,7 @@ def finish_transcription(
     return True
 
 
+# Validate photo intake and record it on the active draft for later report processing.
 def attach_photo(draft: Draft, message: Message, *, max_bytes: int) -> str:
     attached = draft.photo_file_ids
     limit = 3 if draft.pilot_workflow else 1
@@ -449,6 +458,7 @@ def attach_photo(draft: Draft, message: Message, *, max_bytes: int) -> str:
     return ""
 
 
+# Dispatch incoming text, voice, photo and location according to the current conversation state.
 def handle_message(
     session: Session,
     chat_id: int,
@@ -530,6 +540,7 @@ def handle_message(
     send_prompt(session, event_key, draft, notice)
 
 
+# Atomically save the report, copied evidence, audit event and follow-up jobs after confirmation.
 def submit_report(
     session: Session, draft: Draft, category: ReportCategory, now: datetime,
     information_wait: timedelta,
@@ -591,6 +602,7 @@ def submit_report(
     return report
 
 
+# Validate the callback's draft nonce and version before acting on a citizen button.
 def handle_callback(
     session: Session, chat_id: int, event_key: str, data: str, deadline: datetime,
     now: datetime, information_wait: timedelta,
@@ -707,6 +719,7 @@ def handle_callback(
     return None
 
 
+# Serialize handling for the private chat and route a validated Telegram update through the appropriate workflow.
 def process_update(
     session: Session, update: Update, chat_id: int, draft_idle_timeout: timedelta,
     *, pilot: bool, information_wait: timedelta, pilot_image_max_bytes: int,

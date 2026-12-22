@@ -1,3 +1,4 @@
+# LangGraph Report Triage Agent coordinates evidence extraction, deterministic policy rules and independent duplicate ranking.
 import logging
 from collections import defaultdict
 from collections.abc import Callable
@@ -101,6 +102,7 @@ POLICY_RECOMMENDATION = TypeAdapter(PolicyRecommendation)
 PRIORITY_EVALUATOR_VERSION = 2
 
 
+# Invoke a stage directly or through its persisted checkpoint using the input fingerprint.
 def execute_stage[T](
     state: TriageState,
     stage: Stage,
@@ -119,6 +121,7 @@ def execute_stage[T](
     )
 
 
+# Capture rule content and version as evidence for the resulting recommendation.
 def policy_snapshot(rule: PolicyRule) -> dict:
     return {
         "code": rule.code,
@@ -132,6 +135,7 @@ def policy_snapshot(rule: PolicyRule) -> dict:
     }
 
 
+# Choose the strongest satisfied policy only after checking conflicting or uncertain observations and same-incident photo grounding.
 def select_policy(state: TriageState) -> PolicyRecommendation:
     observations = state["observations"]
     assessments: dict[str, set[str]] = defaultdict(set)
@@ -218,6 +222,7 @@ def select_policy(state: TriageState) -> PolicyRecommendation:
 
 
 class TriageWorkflow:
+    # Construct parallel evidence and duplicate branches; policy evaluation depends on the evidence branch.
     def __init__(
         self,
         provider: EvidenceProvider,
@@ -242,6 +247,7 @@ class TriageWorkflow:
         graph.add_edge(["apply_policy", "find_duplicates"], END)
         self._graph = graph.compile()
 
+    # Build source-labeled inputs, ask the evidence provider and validate the typed findings.
     def _extract_observations(self, state: TriageState) -> dict:
         report_input = state["report_input"]
         if not report_input.evidence_and_priority:
@@ -265,6 +271,7 @@ class TriageWorkflow:
             "evidence_retry": outcome.retry,
         }
 
+    # Evaluate supported facts against the snapshot of municipal rules, recording a review reason when evidence is insufficient.
     def _apply_policy(self, state: TriageState) -> dict:
         if not state["report_input"].evidence_and_priority:
             return {
@@ -300,6 +307,7 @@ class TriageWorkflow:
             }
         return outcome.value
 
+    # Gather eligible older reports and combine lexical, location and optional local semantic evidence.
     def _find_duplicates(self, state: TriageState) -> dict:
         report_input = state["report_input"]
         report = report_input.report
@@ -382,6 +390,7 @@ class TriageWorkflow:
                 )
         return {"candidates": candidates, "duplicate_retry": retry}
 
+    # Invoke the graph and assemble a typed recommendation with model, evidence and policy provenance for staff review.
     def run(
         self, report_input: TriageInput, checkpoints: TriageCheckpoints | None = None
     ) -> TriageResult:

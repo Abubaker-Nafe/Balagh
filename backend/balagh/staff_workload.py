@@ -1,3 +1,4 @@
+# Management workload page and report/PDF/CSV exports using the same scope and filters.
 import csv
 from datetime import UTC, datetime, timedelta
 from io import StringIO
@@ -47,6 +48,7 @@ api_router = APIRouter(prefix="/api/v1/reports")
 FilterQuery = Annotated[ReportFilters, Query()]
 
 
+# Build report counts, deadlines, feedback and management data for the permitted date window.
 @router.get("/workload")
 def workload(request: Request, session: DatabaseSession, reviewer: PageReviewer, filters: FilterQuery):
     require_action(reviewer, "view_workload")
@@ -133,6 +135,7 @@ def duration(value) -> str:
     return f"{value:.1f} h" if value is not None else "No measured time"
 
 
+# Render a filtered management PDF for the authorized staff member.
 @router.get("/workload.pdf")
 def export_management(session: DatabaseSession, reviewer: PageReviewer, filters: FilterQuery):
     require_action(reviewer, "view_workload")

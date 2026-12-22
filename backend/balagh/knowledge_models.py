@@ -1,3 +1,4 @@
+# Database tables for immutable knowledge versions, vector chunks, ingestion leases, source reviews and Q&A state.
 from datetime import date, datetime
 from uuid import UUID, uuid4
 
@@ -41,6 +42,7 @@ class KnowledgeDocument(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+# Stores the document version's department, access scope, content hash, model and activation state.
 class KnowledgeVersion(Base):
     __tablename__ = "knowledge_versions"
     __table_args__ = (
@@ -110,6 +112,7 @@ class KnowledgeIngestionJob(Base):
     extracted: Mapped[list | None] = mapped_column(JSONB, deferred=True)
 
 
+# Stores searchable text and a model-specific vector with its document-version and section identity.
 class KnowledgeChunk(Base):
     __tablename__ = "knowledge_chunks"
     __table_args__ = (
@@ -183,6 +186,7 @@ class CorpusSource(Base):
     status: Mapped[str] = mapped_column(String(12))
 
 
+# Connects reviewed E5 passages to their municipal source and audience metadata.
 class CorpusChunk(Base):
     __tablename__ = "knowledge_corpus_chunks"
     __table_args__ = (

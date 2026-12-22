@@ -1,3 +1,4 @@
+# Parse the reviewed Jenin document set and link each eligible section to its source and approval metadata.
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -100,6 +101,7 @@ def content_sha256(value: str) -> str:
     return sha256(value.encode("utf-8")).hexdigest()
 
 
+# Read the configured registry of municipal source IDs, URLs and availability.
 def read_sources(path: Path) -> dict[str, SourceEntry]:
     sources = {}
     for line in path.read_text(encoding="utf-8-sig").splitlines():
@@ -122,6 +124,7 @@ def read_sources(path: Path) -> dict[str, SourceEntry]:
     return sources
 
 
+# Use Markdown headings to preserve the section hierarchy while collecting section text.
 def read_document(path: Path) -> CorpusFile:
     raw = path.read_bytes()
     stack: list[tuple[int, str]] = []
@@ -168,6 +171,7 @@ def scan_corpus(root: Path, *, allow_empty: bool = False) -> CorpusScan:
     return CorpusScan(documents, sources, reviews)
 
 
+# Split large sections within the embedding model's token budget, keeping FAQ pairs together when possible.
 def passage_chunks(section: Section, model: JeninEmbeddings) -> list[str]:
     value = section.text
     if model.length("passage", value) <= TARGET_TOKENS:
@@ -197,6 +201,7 @@ def passage_chunks(section: Section, model: JeninEmbeddings) -> list[str]:
     return chunks
 
 
+# Check section review metadata against the actual content and configured source.
 def applicable_review(
     scan: CorpusScan, document: CorpusFile, section: Section,
 ) -> tuple[SectionReview | None, SourceEntry | None]:

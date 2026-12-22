@@ -1,3 +1,4 @@
+# Verify secure link exchange, one-time use, ownership, feedback, reopening and revocation across citizen pages.
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor

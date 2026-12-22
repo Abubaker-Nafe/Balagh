@@ -1,3 +1,4 @@
+# Load the fixed evaluation corpus, policy snapshot and representative earlier reports used by the triage experiments.
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, Self
@@ -110,14 +111,17 @@ class PolicyFixture(BaseModel):
         ]
 
 
+# Validate the versioned synthetic cases and their expected outcomes.
 def load_corpus() -> Corpus:
     return Corpus.model_validate_json(CASES_PATH.read_bytes())
 
 
+# Load the frozen policy rules used in both evaluation runs.
 def load_policy() -> PolicyFixture:
     return PolicyFixture.model_validate_json(POLICY_PATH.read_bytes())
 
 
+# Convert the corpus's earlier-report data into inputs accepted by the duplicate stage.
 def fixture_reports(case: EvaluationCase) -> tuple[Report, list[Report]]:
     report = Report(
         id=len(case.history) + 1,

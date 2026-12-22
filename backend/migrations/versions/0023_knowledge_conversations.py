@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Persist the citizen question-mode expiry separately from any unfinished reporting draft.
     op.create_table(
         "knowledge_conversations",
         sa.Column("citizen_id", sa.BigInteger(), sa.ForeignKey("citizen_accounts.telegram_user_id"),

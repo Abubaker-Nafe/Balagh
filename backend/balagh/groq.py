@@ -1,3 +1,4 @@
+# HTTP adapter for Groq model requests, centralizing credentials, usage accounting and provider error handling.
 from typing import Any
 
 import httpx
@@ -14,6 +15,7 @@ class GroqClient:
         self._api_key = api_key.strip()
         self._usage = usage
 
+    # Reserve a tracked request before network dispatch and finalize its usage outcome even when the request fails.
     def post(
         self, endpoint: str, *, operation: ProviderOperation, model: str, **request: Any,
     ) -> dict:
@@ -29,6 +31,7 @@ class GroqClient:
         finally:
             self._usage.finish(request_id, operation, model, body)
 
+    # Send the authenticated request and turn timeouts and HTTP failures into bounded worker errors.
     def _post(self, endpoint: str, **request: Any) -> dict:
         try:
             response = self._client.post(
@@ -57,6 +60,7 @@ class GroqClient:
             raise JobError("Groq returned an invalid response")
         return body
 
+    # Extract complete text from a successful chat completion for the caller's structured validation.
     def complete(self, payload: dict, *, operation: ProviderOperation = "triage") -> str | None:
         if payload["model"] == "qwen/qwen3.8-27b":
             payload = {**payload, "reasoning_effort": "none"}

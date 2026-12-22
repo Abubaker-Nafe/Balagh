@@ -21,11 +21,13 @@ class BackupError(Exception):
     pass
 
 
+# Stream the file into a hash so large archives can be verified without reading them all into memory.
 def checksum(path: Path) -> str:
     with path.open("rb") as archive:
         return hashlib.file_digest(archive, "sha256").hexdigest()
 
 
+# Export the explicitly configured database and write the associated checksum manifest.
 def export_backup(directory: Path, *, client_prefix: tuple[str, ...] = ()) -> Path:
     started = datetime.now(UTC)
     name = f"balagh-{started:%Y%m%dT%H%M%SZ}-{uuid4().hex[:8]}"
@@ -70,6 +72,7 @@ def export_backup(directory: Path, *, client_prefix: tuple[str, ...] = ()) -> Pa
         return destination
 
 
+# Compare archive metadata and hash to detect an incomplete or changed file.
 def verify_backup(backup: Path, *, now: datetime | None = None, require_fresh: bool = True) -> Path:
     archive = backup / ARCHIVE
     try:
@@ -89,6 +92,7 @@ def verify_backup(backup: Path, *, now: datetime | None = None, require_fresh: b
     return backup
 
 
+# Find the most recent usable archive and evaluate its age.
 def current_backup(directory: Path, *, now: datetime | None = None) -> Path:
     # A failed or interrupted export leaves no published restore point.
     latest = max((path for path in directory.glob("balagh-*") if path.is_dir()), default=None)
@@ -97,6 +101,7 @@ def current_backup(directory: Path, *, now: datetime | None = None) -> Path:
     return verify_backup(latest, now=now)
 
 
+# Require an explicit connection target before running backup commands.
 def require_explicit_target() -> None:
     if not os.environ.get("PGSERVICE") and not all(os.environ.get(key) for key in ("PGHOST", "PGUSER", "PGDATABASE")):
         raise BackupError("Configure an explicit PostgreSQL target with PGSERVICE or PGHOST, PGUSER, and PGDATABASE.")

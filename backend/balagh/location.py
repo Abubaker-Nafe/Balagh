@@ -1,3 +1,4 @@
+# Validation for written report locations using a street and a second meaningful place description.
 import re
 
 MAX_WRITTEN_LOCATION_LENGTH = 500
@@ -14,6 +15,7 @@ UNCERTAIN_PLACE_NAMES = {
 }
 
 
+# Accept a sufficiently distinct street-and-landmark pair; unclear answers need clarification.
 def usable_written_location(location: str) -> bool:
     parts = [part.strip() for part in re.split("[,،]", location, maxsplit=1)]
     return (

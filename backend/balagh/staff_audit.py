@@ -1,3 +1,4 @@
+# Scoped municipal/report audit queries, timeline displays and CSV exports.
 import csv
 from datetime import UTC, date, datetime, time
 from io import StringIO
@@ -43,6 +44,7 @@ class AuditFilters(BaseModel):
 AuditQuery = Annotated[AuditFilters, Query()]
 
 
+# Read permitted report and municipal events with the same event/date filters as the UI.
 def read_audit(session, reviewer, filters: AuditFilters, *, limit: int, offset: int = 0):
     require_action(reviewer, "view_workload")
     if filters.source == "configuration":
@@ -147,6 +149,7 @@ def audit_log(request: Request, session: DatabaseSession, reviewer: PageReviewer
     })
 
 
+# Serialize the authorized audit result to a downloadable CSV.
 @router.get("/audit.csv")
 def export_audit(session: DatabaseSession, reviewer: PageReviewer, filters: AuditQuery):
     rows, window = read_audit(session, reviewer, filters, limit=REPORT_EXPORT_LIMIT + 1)

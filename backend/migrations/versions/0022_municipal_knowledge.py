@@ -14,6 +14,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Install vector and trigram support in the extensions schema before creating scoped knowledge tables.
     op.execute("CREATE SCHEMA IF NOT EXISTS extensions")
     op.execute("CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA extensions")
     op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA extensions")

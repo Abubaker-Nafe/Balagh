@@ -1,3 +1,4 @@
+# Process uploaded documents through durable parsing, section chunking, embedding and indexing stages.
 import json
 import os
 import re
@@ -38,11 +39,13 @@ WORD = re.compile(r"[^\W_]+", re.UNICODE)
 ARABIC_VARIANTS = str.maketrans("أإآٱى", "ااااي", "ـ")
 
 
+# Normalize Arabic variants, accents and word boundaries for consistent lexical search.
 def search_text(text: str) -> str:
     normalized = unicodedata.normalize("NFKD", text.casefold()).translate(ARABIC_VARIANTS)
     return " ".join(WORD.findall("".join(char for char in normalized if not unicodedata.combining(char))))
 
 
+# Run document extraction in a separate process with a bounded environment and timeout.
 def parse_document(data: bytes, file_type: str) -> list[SourceSection]:
     # The parser does not inherit provider secrets or database credentials.
     environment = {key: os.environ[key] for key in ("SystemRoot", "WINDIR", "TEMP", "TMP") if key in os.environ}
@@ -63,6 +66,7 @@ def parse_document(data: bytes, file_type: str) -> list[SourceSection]:
         raise DocumentRejected("The file could not be parsed within the document limits.") from None
 
 
+# Keep section metadata while splitting long text into overlapping searchable passages.
 def chunk_sections(sections: list[SourceSection]) -> list[SourceSection]:
     chunks = []
     for section in sections:
@@ -83,6 +87,7 @@ def chunk_sections(sections: list[SourceSection]) -> list[SourceSection]:
     return chunks
 
 
+# Generate and validate vectors with the configured local embedding provider.
 def embed_texts(provider: EmbeddingProvider, texts: list[str]) -> list[list[float]]:
     return fixed_dimension_embeddings(provider, texts)
 
@@ -106,6 +111,7 @@ def release(job: KnowledgeIngestionJob, state: str) -> None:
     job.lease_until = None
 
 
+# Lease an eligible ingestion stage so competing workers cannot index the same version concurrently.
 def claim_ingestion(session: Session, now: datetime) -> IngestionClaim | None:
     while (job := session.scalar(
         select(KnowledgeIngestionJob)
@@ -146,6 +152,7 @@ def claim_ingestion(session: Session, now: datetime) -> IngestionClaim | None:
     return None
 
 
+# Persist the completed stage, advance the job and mark an indexed version ready for review.
 def finish_ingestion(
     session: Session, claim: IngestionClaim, now: datetime, *,
     sections: list[SourceSection] | None = None, vectors: list[list[float]] | None = None,
@@ -212,6 +219,7 @@ def finish_ingestion(
     job.run_at = now
 
 
+# Claim and process one ingestion stage, retrying or recording failures through the durable job.
 def ingest_next(
     sessions: sessionmaker[Session], provider: EmbeddingProvider, *,
     report_embeddings: ReportEmbeddingCache | None = None,

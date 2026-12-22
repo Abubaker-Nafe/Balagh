@@ -1,3 +1,4 @@
+# Measure opt-in workload, retrieval, intake and Worker performance on synthetic high-volume fixtures.
 import os
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256

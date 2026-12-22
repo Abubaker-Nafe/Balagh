@@ -1,3 +1,4 @@
+# Central role policy and report-scope predicates shared by staff pages, actions, exports and evidence access.
 from sqlalchemy import and_, false, func
 
 from balagh.models import DEMO_MUNICIPALITY, Report, StaffUser
@@ -6,6 +7,7 @@ from balagh.report_workflow import WORK_STATUSES
 STAFF_ROLES = ("employee", "head", "admin")
 
 
+# Look up an action in the centralized role permissions rather than trusting UI visibility.
 def staff_can(staff: StaffUser, action: str) -> bool:
     if action == "administer":
         return staff.role == "admin"
@@ -24,10 +26,12 @@ def staff_can(staff: StaffUser, action: str) -> bool:
     return False
 
 
+# Check whether a staff role may decide suggestions for the current report context.
 def can_decide_pilot_suggestions(staff: StaffUser) -> bool:
     return staff.role in ("head", "admin")
 
 
+# Enforce field-specific authority, assignment and priority restrictions on AI recommendations.
 def can_review_pilot_field(staff: StaffUser, report: Report, kind: str, suggested_priority: str | None) -> bool:
     if can_decide_pilot_suggestions(staff):
         return True
@@ -39,6 +43,7 @@ def can_review_pilot_field(staff: StaffUser, report: Report, kind: str, suggeste
     )
 
 
+# Build SQL predicates enforcing municipality, department or employee assignment for report reads.
 def report_scope(staff: StaffUser):
     municipality = Report.municipality_id == staff.municipality_id
     if staff.role == "admin" or (

@@ -21,6 +21,7 @@ def draft_states(*, clarification: bool) -> None:
 
 
 def upgrade() -> None:
+    # Track written location usability and clarification progress separately from coordinates.
     op.add_column("report_drafts", sa.Column("written_location", sa.String(500)))
     op.add_column(
         "report_drafts",

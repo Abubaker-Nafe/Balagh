@@ -11,6 +11,7 @@ AUDIT_TABLES = ("report_events", "municipal_audit", "telegram_delivery_attempts"
 
 
 def upgrade() -> None:
+    # Create a trigger function that rejects mutations to append-only audit rows.
     op.execute("""
         CREATE FUNCTION reject_audit_change() RETURNS trigger
         LANGUAGE plpgsql AS $$

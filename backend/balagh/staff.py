@@ -1,3 +1,4 @@
+# Core staff authentication, scoped report queues and detail views, with official routing and assignment operations.
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from secrets import compare_digest, token_urlsafe
@@ -83,6 +84,7 @@ def revoke_current_session(request: Request, session: Session, now: datetime) ->
         issued.revoked_at = now
 
 
+# Resolve the server-side session to an active staff account for protected API routes.
 def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
     token_hash = staff_token_hash(request)
     record = None
@@ -134,6 +136,7 @@ def get_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
 Reviewer = Annotated[StaffUser, Depends(get_reviewer)]
 
 
+# Resolve the session for browser pages and redirect unauthenticated visitors to sign-in.
 def get_page_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
     try:
         return get_reviewer(request, session)
@@ -169,6 +172,7 @@ def get_page_reviewer(request: Request, session: DatabaseSession) -> StaffUser:
 PageReviewer = Annotated[StaffUser, Depends(get_page_reviewer)]
 
 
+# Compare the submitted token with the current session before any staff mutation.
 def verify_csrf(request: Request, csrf_token: str) -> None:
     expected = request.session.get("csrf_token", "")
     if not expected or not compare_digest(csrf_token.encode(), expected.encode()):
@@ -182,6 +186,7 @@ def require_action(staff: StaffUser, action: str) -> None:
         raise HTTPException(status_code=403, detail="This action requires a different staff role.")
 
 
+# Load a report only through the caller's authorized municipality and assignment scope.
 def scoped_report(
     session: Session, reviewer: StaffUser, report_id: int, *, lock: bool = False
 ) -> Report:
@@ -226,6 +231,7 @@ def login_page(request: Request):
     return templates.TemplateResponse(request, "login.html")
 
 
+# Validate configured credentials and issue a server-side session cookie.
 @router.post("/login")
 def login(
     request: Request,
@@ -273,6 +279,7 @@ def logout(request: Request, session: DatabaseSession, csrf_token: Annotated[str
     return RedirectResponse(request.url_for("staff_login").path, status_code=303)
 
 
+# Build report visibility, category and pagination data shared by queue views.
 def report_listing(reviewer: StaffUser):
     return (
         select(Report, Department.name)
@@ -299,6 +306,7 @@ def queue_page_url(category: str | None, page: int, *, waiting: bool, verificati
     return "/staff?" + urlencode(parameters)
 
 
+# Render permitted categories, status filters and counts from the scoped report collection.
 @router.get("", name="staff_queue")
 def staff_queue(
     request: Request,
@@ -420,6 +428,7 @@ def staff_queue(
     )
 
 
+# Collect authorized report fields, evidence, analyses, workflow controls and audit history.
 @router.get("/reports/{report_id}", name="report_detail")
 def report_detail(
     request: Request, session: DatabaseSession, reviewer: PageReviewer, report_id: int
@@ -599,6 +608,7 @@ def report_photo(
     return private_jpeg(jpeg)
 
 
+# Validate a staff routing change and record its official department decision.
 @router.post("/reports/{report_id}/route")
 def route_report(
     request: Request,
@@ -641,6 +651,7 @@ def route_report(
     )
 
 
+# Require an eligible employee in the responsible department and audit the assignment.
 @router.post("/reports/{report_id}/assign")
 def assign_report(
     request: Request,

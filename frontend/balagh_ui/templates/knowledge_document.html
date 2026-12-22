@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{# Admin document-version review, ingestion status, activation and public-release confirmation. #}{% extends "base.html" %}
 {% block title %}{{ document.title }} · Balagh{% endblock %}
 {% block content %}
 <header class="page-heading">
@@ -35,7 +35,7 @@
 </section>
 {% endif %}
 <div class="category-grid">
-  {% for version, job, department in versions %}
+  {# Each version displays its independent index status and eligible state actions. #}{% for version, job, department in versions %}
   <section class="panel detail-panel">
     <h2>Version {{ version.number }} · {{ version.status|capitalize }}</h2>
     <p>{{ version.access_scope|capitalize }} · {{ department or "Municipality-wide" }}</p>

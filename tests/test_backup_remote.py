@@ -1,3 +1,4 @@
+# Synthetic object-storage tests cover encrypted backup publication, verification failure, retention checks and safe recovery.
 import io
 import json
 import tarfile

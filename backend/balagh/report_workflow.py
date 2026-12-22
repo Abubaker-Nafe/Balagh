@@ -1,3 +1,4 @@
+# Pilot status transitions, citizen notices, information requests, work questions and reopening rules.
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -126,6 +127,7 @@ PILOT_STATUS_EDGES = frozenset(
 }
 
 
+# Check current state, staff role and assignment rules before allowing a workflow action.
 def pilot_transition_allowed(report: Report, target: ReportStatus, closure_type: str | None) -> bool:
     edge = (report.status, target, closure_type)
     if not report.pilot_workflow or edge not in PILOT_STATUS_EDGES:
@@ -145,6 +147,7 @@ def pilot_transition_allowed(report: Report, target: ReportStatus, closure_type:
     return True
 
 
+# Determine whether an eligible closed assignment can safely return to work.
 def can_correct_closure(session: Session, report: Report, *, lock: bool = False) -> bool:
     if report.status != "closed" or not pilot_transition_allowed(report, "in_progress", None):
         return False
@@ -168,6 +171,7 @@ def can_correct_closure(session: Session, report: Report, *, lock: bool = False)
     return session.scalar(assignee) is not None
 
 
+# Expose only the transitions valid for the current report and staff member.
 def transition_options(
     report: Report, role: str, *, has_reopen_request: bool = False, closure_correctable: bool = False,
 ) -> dict[str, Transition]:
@@ -201,6 +205,7 @@ def queue_citizen_notice(session: Session, report: Report, event_key: str, messa
         queue_message(session, citizen.telegram_user_id, event_key, message, report_id=report.id)
 
 
+# Record an eligible citizen reopening request for a reviewer decision.
 def request_reopening(
     session: Session, report: Report, citizen_id: int, reason: str, now: datetime,
 ) -> bool:
@@ -253,6 +258,7 @@ def reply_instructions(report: Report, request: ReportEvent) -> str:
     return f"المطلوب: {request.reason}\nللرد أرسل:\n/reply {report.reference} {request.id} ثم اكتب ردّك"
 
 
+# Find the currently unanswered work question if the assignment and deadline still permit a reply.
 def pending_work_question(session: Session, report: Report, now: datetime, wait: timedelta) -> ReportEvent | None:
     if not report.pilot_workflow or report.status not in WORK_STATUSES or report.assignee_id is None:
         return None
@@ -296,6 +302,7 @@ def ask_work_question(session: Session, report: Report, employee: StaffUser, rea
     )
 
 
+# Record the old and new status, audit actor, timing changes and associated citizen notification.
 def record_transition(
     session: Session,
     report: Report,
@@ -352,6 +359,7 @@ def record_transition(
     return event
 
 
+# Validate the report owner and request number, save the citizen reply and resume review when appropriate.
 def reply_to_information(
     session: Session,
     chat_id: int,
@@ -420,6 +428,7 @@ def reply_to_information(
     )
 
 
+# Process the next elapsed information deadline using the normal workflow transition.
 def expire_next_information_request(session: Session, now: datetime) -> bool:
     report = session.scalar(
         select(Report)

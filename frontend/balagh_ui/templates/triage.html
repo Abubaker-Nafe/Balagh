@@ -1,4 +1,4 @@
-{% macro evidence_details(label, evidence, provenance) %}
+{# Advisory triage, evidence provenance, per-field staff decisions and possible duplicate links. #}{% macro evidence_details(label, evidence, provenance) %}
 <details class="edit-suggestion">
   <summary>{{ label }}</summary>
   {% if provenance.extraction %}
@@ -17,7 +17,7 @@
 </details>
 {% endmacro %}
 
-{% macro pilot_suggestion_controls(kind, may_apply=true) %}
+{# Render eligible suggestion controls using the server's field and role permissions. #}{% macro pilot_suggestion_controls(kind, may_apply=true) %}
 {% set result = triage.field_decisions.get(kind) %}
 {% if result %}
 <p class="field-caption">{{ "Applied" if result.action == "suggestion_applied" else "Dismissed" }}{% if staff_can(reviewer, "audit") %} by {{ result.actor }}{% endif %}</p>

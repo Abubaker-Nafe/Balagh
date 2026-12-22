@@ -1,4 +1,4 @@
-{% if job %}
+{# Shared background job status display for staff operations such as corpus synchronization. #}{% if job %}
 <section class="panel detail-panel" aria-live="polite">
   {% if job.kind == "jenin_sync" %}<h2>Jenin corpus synchronization</h2>{% endif %}
   <p><strong>{{ {"pending": "Queued", "sending": "Running", "sent": "Completed", "failed": "Run failed"}[job.state] }}</strong>

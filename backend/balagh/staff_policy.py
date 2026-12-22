@@ -1,3 +1,4 @@
+# Staff Knowledge Base retrieval and answer selection with local Internal extraction and Public-only Groq context.
 import json
 import re
 from datetime import datetime
@@ -85,6 +86,7 @@ class StaffAnswerSelection(BaseModel):
         return self
 
 
+# Split source text into eligible bounded excerpts for answer selection.
 def policy_passages(source: KnowledgeSource) -> list[str]:
     return [
         passage.strip() for passage in PARAGRAPH_BOUNDARY.split(source.content)
@@ -92,6 +94,7 @@ def policy_passages(source: KnowledgeSource) -> list[str]:
     ]
 
 
+# Send only authorized Public passages to Groq and validate selected source/excerpt IDs.
 def select_staff_policy_passages(
     question: str, sources: list[KnowledgeSource], groq: GroqClient, municipality: str,
 ) -> tuple[PolicyAnswerStatus, list[tuple[str, KnowledgeSource]]]:
@@ -144,6 +147,7 @@ def policy_terms(text: str) -> set[str]:
     return terms - QUESTION_FILLER
 
 
+# Find a grounded local answer using FAQ matching, lexical evidence and section context.
 def staff_policy_excerpt(question: str, sources: list[KnowledgeSource]) -> tuple[str, KnowledgeSource] | None:
     requested = policy_terms(question)
     if not requested:
@@ -198,6 +202,7 @@ def staff_policy_excerpt(question: str, sources: list[KnowledgeSource]) -> tuple
     return None
 
 
+# Return relevant partial guidance when the source establishes only part of the requested detail.
 def staff_policy_guidance(question: str, sources: list[KnowledgeSource]) -> tuple[str, KnowledgeSource] | None:
     # A precisely matching topic section can still offer useful guidance when
     # it does not establish a definition or every requested detail.
@@ -230,6 +235,7 @@ def get_staff_sources(
     return [sources[chunk_id] for chunk_id in ids if chunk_id in sources]
 
 
+# Fuse eligible uploaded-document matches with reviewed Jenin corpus matches for this staff scope.
 def search_staff_sources_with_outcome(
     session: Session, question: str, reviewer: StaffUser, jenin_municipality: str | None,
     *, vector: list[float] | None = None, upload_embeddings: EmbeddingProvider | None = None,

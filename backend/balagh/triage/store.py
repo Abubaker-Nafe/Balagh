@@ -1,3 +1,4 @@
+# Build a detached triage input from eligible database records, and persist versioned advisory results.
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
@@ -39,6 +40,7 @@ def unresolved_at(submitted_at: datetime):
     )
 
 
+# Apply municipal/category/state constraints to potential earlier incident matches.
 def duplicate_eligibility(report: Report):
     if not report.pilot_workflow:
         return unresolved_at(report.created_at)
@@ -54,6 +56,7 @@ def duplicate_eligibility(report: Report):
     )
 
 
+# Select geographically eligible reports for the duplicate stage.
 def spatial_candidates(report: Report, radius: int):
     if report.latitude is None or report.longitude is None:
         return (
@@ -74,6 +77,7 @@ def spatial_candidates(report: Report, radius: int):
     )
 
 
+# Gather report text, individual photo observations, active rules and eligible duplicate candidates.
 def prepare_triage(
     session: Session,
     report_id: int,
@@ -180,6 +184,7 @@ def prepare_triage(
     )
 
 
+# Save the analysis and candidate records while preserving official staff-controlled fields.
 def save_triage(session: Session, job: TelegramJob, result: TriageResult) -> None:
     if result.provenance is not None:
         job.payload = {
@@ -202,6 +207,7 @@ def save_triage(session: Session, job: TelegramJob, result: TriageResult) -> Non
     )
 
 
+# Check analysis/report version consistency before accepting a staff decision.
 def suggestion_is_current(
     session: Session,
     report: Report,

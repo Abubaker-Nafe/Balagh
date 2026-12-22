@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Persist a timestamp for each named Worker so Admin health can detect a stale check-in.
     op.create_table(
         "worker_check_ins",
         sa.Column("name", sa.String(32), primary_key=True),

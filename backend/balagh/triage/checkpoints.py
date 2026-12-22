@@ -1,3 +1,4 @@
+# Persist per-stage AI progress keyed by exact input fingerprints, allowing independent retry and safe reuse.
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,11 +49,13 @@ def read_progress(job: TelegramJob) -> TriageProgress | None:
         return None
 
 
+# Hash stage input and version metadata to invalidate obsolete saved results.
 def fingerprint(*inputs: object) -> str:
     serialized = dumps(inputs, sort_keys=True, separators=(",", ":"), default=str)
     return sha256(serialized.encode()).hexdigest()
 
 
+# Read, validate and save stage outcomes under the current durable job lease.
 class TriageCheckpoints:
     def __init__(
         self,

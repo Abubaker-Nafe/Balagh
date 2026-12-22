@@ -1,3 +1,4 @@
+# Operator CLI for preparing a database, seeding staff accounts and inspecting or registering Telegram webhooks.
 import argparse
 import re
 from datetime import UTC, datetime
@@ -19,6 +20,7 @@ from balagh.triage.demo import seed_triage_demo
 WEBHOOK_PATH = "/telegram/webhook"
 
 
+# Prepare the private application schema before the migration service runs.
 def prepare_supabase(settings: Settings) -> None:
     if settings.database_schema != "balagh":
         raise SystemExit("Set DATABASE_SCHEMA=balagh for the Supabase database.")
@@ -32,6 +34,7 @@ def prepare_supabase(settings: Settings) -> None:
     print("Balagh database schema ready.")
 
 
+# Create or update the configured demonstration account using a password hash.
 def seed_reviewer(settings: Settings) -> None:
     username = settings.demo_reviewer_username.strip().casefold()
     password = settings.demo_reviewer_password.get_secret_value()
@@ -62,6 +65,7 @@ def seed_reviewer(settings: Settings) -> None:
     print("Demo reviewer ready.")
 
 
+# Provision an initial municipal Administrator from operator-supplied settings.
 def seed_admin(settings: Settings) -> None:
     username = settings.pilot_admin_username.strip().casefold()
     password = settings.pilot_admin_password.get_secret_value()
@@ -119,6 +123,7 @@ def webhook_url(base_url: str) -> str:
     return f"https://{parts.netloc.lower()}{WEBHOOK_PATH}"
 
 
+# Validate the intended HTTPS origin and register the webhook without dropping pending updates.
 def register_webhook(
     telegram: TelegramClient, settings: Settings, base_url: str
 ) -> None:
@@ -159,6 +164,7 @@ def delivery_error_summary(message: object) -> str:
     return "Delivery error reported"
 
 
+# Compare Telegram's registered endpoint with the configured origin and report delivery health.
 def show_webhook_status(
     telegram: TelegramClient, settings: Settings, *, check: bool = False
 ) -> None:
@@ -199,6 +205,7 @@ def show_webhook_status(
         raise SystemExit("Webhook check failed. Check the bot identity, tunnel, and APP_BASE_URL.")
 
 
+# Parse the explicit operator command before opening database or Telegram connections.
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m balagh")
     commands = parser.add_subparsers(dest="command", required=True)

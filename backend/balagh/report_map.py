@@ -1,3 +1,4 @@
+# Prepare privacy-scoped map markers and hotspot counts from stored report coordinates, plus optional tile settings.
 from dataclasses import dataclass
 from re import fullmatch
 from string import Formatter
@@ -42,6 +43,7 @@ class MapTiles:
 PIN_CONDITIONS = (Report.latitude.between(-90, 90), Report.longitude.between(-180, 180))
 
 
+# Select coordinates from already authorized report conditions.
 def map_pins(session, conditions, *, limit: int = MAP_LIMIT) -> tuple[list[dict], bool]:
     rows = session.execute(
         select(Report.id, Report.latitude, Report.longitude, Report.category)
@@ -55,6 +57,7 @@ def map_pins(session, conditions, *, limit: int = MAP_LIMIT) -> tuple[list[dict]
     ], len(rows) > limit
 
 
+# Aggregate reports into geographic cells for hotspot shading.
 def geographic_counts(session, conditions, *, limit: int = MAP_LIMIT):
     lat_bin = func.floor(Report.latitude * MAP_GRID_SCALE)
     lon_bin = func.floor(Report.longitude * MAP_GRID_SCALE)
@@ -71,6 +74,7 @@ def geographic_counts(session, conditions, *, limit: int = MAP_LIMIT):
     ]
 
 
+# Build the JSON data consumed by the bundled Leaflet map.
 def map_payload(pins: list[dict], hotspots: list[dict], tiles: MapTiles, *, citizen: bool = False):
     return {
         "pins": pins, "hotspots": hotspots, "cell_size": 1 / MAP_GRID_SCALE,

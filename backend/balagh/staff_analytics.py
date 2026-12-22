@@ -1,3 +1,4 @@
+# Browser and API endpoints for authorized analytics tool requests, queued execution and structured results.
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -41,6 +42,7 @@ class AnalyticsRequest(ReportFilters):
         return ReportFilters.model_validate(self.model_dump(exclude={"question", "csrf_token"}))
 
 
+# Enforce analytics permission before accepting the question or filters.
 def require_analytics_request(session: DatabaseSession, reviewer: Reviewer, question: str) -> None:
     if not staff_can(reviewer, "view_workload"):
         outcome = AnalyticsOutcome(status="denied", message="Analytics requires a Head or Administrator.")
@@ -120,6 +122,7 @@ def analytics_ask(request: Request, session: DatabaseSession, reviewer: Reviewer
     return result
 
 
+# Create the background analytics run and redirect the user to its result.
 def queue_analytics_run(session: DatabaseSession, reviewer: Reviewer, form: AnalyticsRequest) -> int:
     require_analytics_request(session, reviewer, form.question)
     job = queue_staff_agent(session, reviewer, "staff_analytics", form.question, filters=form.report_filters())
@@ -128,6 +131,7 @@ def queue_analytics_run(session: DatabaseSession, reviewer: Reviewer, form: Anal
     return run_id
 
 
+# Reload the saved run and render the corresponding scoped result or progress state.
 @router.get("/analytics/runs/{job_id:int}")
 def analytics_run(request: Request, session: DatabaseSession, reviewer: PageReviewer, job_id: int):
     job = staff_agent_run(session, reviewer, "staff_analytics", job_id)

@@ -1,3 +1,4 @@
+# Citizen website routes validate a single-use sign-in grant, enforce report ownership and expose citizen-safe history.
 from datetime import UTC, datetime, timedelta
 from secrets import compare_digest, token_urlsafe
 from typing import Annotated
@@ -54,10 +55,12 @@ def require_website(request: Request, *, write: bool = False) -> None:
         raise HTTPException(status_code=403, detail="Use the secure website link from Telegram.")
 
 
+# Resolve the current token-backed session before granting access to a private citizen page.
 def citizen_session(request: Request, session: DatabaseSession) -> CitizenWebSession | None:
     return find_citizen_session(session, request.cookies.get(COOKIE, ""), datetime.now(UTC))
 
 
+# Authenticate state-changing citizen requests and validate the submitted CSRF token.
 def citizen_write(request: Request, session: DatabaseSession, csrf_token: str) -> CitizenWebSession:
     require_website(request, write=True)
     viewer = citizen_session(request, session)
@@ -69,12 +72,14 @@ def citizen_write(request: Request, session: DatabaseSession, csrf_token: str) -
     return viewer
 
 
+# Apply citizen identity and municipal scope to every report-list query.
 def owned_reports(viewer: CitizenWebSession):
     return select(Report).where(
         Report.municipality_id == DEMO_MUNICIPALITY, Report.citizen_id == viewer.citizen_id,
     )
 
 
+# Return an individual report only when it belongs to the authenticated citizen.
 def owned_report(session: DatabaseSession, viewer: CitizenWebSession, report_id: int, *, lock=False):
     query = owned_reports(viewer).where(Report.id == report_id)
     report = session.scalar(query.with_for_update() if lock else query)
@@ -93,6 +98,7 @@ def open_citizen_website(request: Request):
     return templates.TemplateResponse(request, "citizen_entry.html")
 
 
+# Exchange a valid, short-lived, single-use grant for a website session.
 @router.post("/api/v1/auth/website-exchange")
 def exchange_website_token(request: Request, session: DatabaseSession, form: WebsiteExchange):
     require_website(request, write=True)
@@ -147,6 +153,7 @@ def citizen_reports(request: Request, session: DatabaseSession, before: Annotate
     })
 
 
+# Build a citizen-safe report view with public timeline, requested information and feedback controls.
 @router.get("/citizen/reports/{report_id}")
 def citizen_report(request: Request, session: DatabaseSession, report_id: int):
     require_website(request)
@@ -189,6 +196,7 @@ def citizen_map(request: Request, session: DatabaseSession):
     })
 
 
+# Validate eligibility and ownership before recording a rating.
 @router.post("/citizen/reports/{report_id}/feedback")
 def submit_feedback(
     request: Request, session: DatabaseSession, report_id: int,
@@ -209,6 +217,7 @@ def submit_feedback(
     return RedirectResponse(f"/citizen/reports/{report.id}", status_code=303)
 
 
+# Route the owner's reopening request through the normal report workflow.
 @router.post("/citizen/reports/{report_id}/reopen")
 def citizen_reopen(
     request: Request, session: DatabaseSession, report_id: int,

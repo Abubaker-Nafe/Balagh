@@ -1,3 +1,4 @@
+# Exercise Telegram draft states, input confirmation, expiry, cancellation and idempotent report creation.
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta

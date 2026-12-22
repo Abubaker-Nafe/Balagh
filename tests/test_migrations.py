@@ -1,3 +1,4 @@
+# Rehearse old-to-current schema upgrades and ensure reports, sessions, jobs and settings remain compatible.
 from datetime import UTC, datetime
 from itertools import count
 from uuid import uuid4

@@ -5,6 +5,7 @@ import sqlalchemy as sa
 ${imports if imports else ""}
 
 revision = ${repr(up_revision)}
+# The previous revision establishes the order in which Alembic runs schema changes.
 down_revision = ${repr(down_revision)}
 branch_labels = ${repr(branch_labels)}
 depends_on = ${repr(depends_on)}

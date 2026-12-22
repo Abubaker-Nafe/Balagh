@@ -1,3 +1,4 @@
+# Synchronize approved reviewed-corpus sections into versioned, provenance-linked E5 indexes.
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -59,6 +60,7 @@ class SyncResult:
     retired: int = 0
 
 
+# Hash the relevant document and review provenance so unchanged content can be reused.
 def document_fingerprint(scan: CorpusScan, document: CorpusFile) -> str:
     reviewed = scan.reviews.get(document.name, {})
     sources = {
@@ -71,6 +73,7 @@ def document_fingerprint(scan: CorpusScan, document: CorpusFile) -> str:
     )
 
 
+# Construct reviewed passage candidates from parsed sections and their metadata.
 def passages_for(scan: CorpusScan, document: CorpusFile, provider: JeninEmbeddings) -> list[Passage]:
     result = []
     for section in document.sections:
@@ -101,6 +104,7 @@ def sync_sources(session: Session, municipality: str, scan: CorpusScan) -> None:
         removed.status = "UNAVAILABLE"
 
 
+# Reuse compatible embeddings and calculate missing vectors before indexing.
 def fill_vectors(
     session: Session, municipality: str, passages: list[Passage], vectors: dict[str, list[float]],
     provider: JeninEmbeddings, result: SyncResult,
@@ -136,6 +140,7 @@ def retire_versions(session: Session, document_id: int) -> None:
     ).values(status="retired"))
 
 
+# Store the version's chunks together with their reviewed source provenance.
 def index_version(
     session: Session, document: CorpusFile, entry: KnowledgeDocument, actor: StaffUser,
     passages: list[Passage], vectors: dict[str, list[float]],
@@ -183,6 +188,7 @@ def index_version(
     session.add(KnowledgeIngestionJob(version_id=version.id, stage="index", state="complete"))
 
 
+# Scan the configured corpus and reconcile its indexed document versions inside controlled database work.
 def synchronize_corpus(
     session: Session, root: Path, provider: JeninEmbeddings, actor: StaffUser, *, allow_empty: bool = False,
 ) -> SyncResult:

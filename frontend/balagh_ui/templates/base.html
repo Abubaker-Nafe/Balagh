@@ -1,4 +1,4 @@
-{% macro brand(href) -%}
+{# Shared staff layout, navigation and report UI macros; permission-dependent controls come from the server. #}{% macro brand(href) -%}
 <a class="brand" href="{{ href }}">
   <span class="brand-mark" aria-hidden="true"><span></span></span>
   <span class="brand-name">Balagh<small>Municipal staff</small></span>
@@ -10,7 +10,7 @@
 {% macro report_status_tag(status) -%}
 <span class="status-chip report-status-{{ status }}">{{ report_status_labels[status] }}</span>
 {%- endmacro %}
-{% macro queue_fields(report, department, include_due=false) -%}
+{# Display the same summary fields for queue cards and report references. #}{% macro queue_fields(report, department, include_due=false) -%}
 <dl class="queue-report-fields">
   <div>
     <dt>{{ "Provisional department" if department and report.department_id is none else "Official department" }}</dt>
@@ -37,7 +37,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Balagh{% endblock %}</title>
   <link rel="stylesheet" href="/static/staff.css?v=12">
-  {% if request.state.policy_assistant_context %}<link rel="stylesheet" href="/static/policy-assistant.css?v=1">{% endif %}
+  {# Show the shared Assistant only when the server provides an authorized context. #}{% if request.state.policy_assistant_context %}<link rel="stylesheet" href="/static/policy-assistant.css?v=1">{% endif %}
   {% block extra_head %}{% endblock %}
 </head>
 <body class="{{ 'staff-body' if reviewer else 'sign-in-body' }}">

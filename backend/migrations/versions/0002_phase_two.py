@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # New media fields are nullable so previously submitted text reports and drafts remain valid.
     op.add_column("report_drafts", sa.Column("voice_file_id", sa.String(512)))
     op.add_column("report_drafts", sa.Column("transcript", sa.String(1000)))
     op.add_column("report_drafts", sa.Column("photo_file_id", sa.String(512)))

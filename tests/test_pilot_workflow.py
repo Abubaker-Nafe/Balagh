@@ -1,3 +1,4 @@
+# Exercise pilot state transitions, assignment/deadlines, resolution evidence, scoped AI decisions and citizen replies.
 import re
 from datetime import UTC, datetime, timedelta
 from io import BytesIO

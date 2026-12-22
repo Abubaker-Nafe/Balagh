@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Use a composite municipal department key and seed category mappings for existing municipalities.
     op.create_unique_constraint(
         "department_municipality_identity", "departments", ["municipality_id", "id"]
     )

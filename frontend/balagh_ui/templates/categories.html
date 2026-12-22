@@ -1,7 +1,7 @@
-{% extends "base.html" %}
+{# Admin category form shared for creation and editing, including intake availability, department and evidence targets. #}{% extends "base.html" %}
 {% block title %}Categories · Balagh{% endblock %}
 
-{% macro category_form(entry) %}
+{# Keep the create and update form fields consistent. #}{% macro category_form(entry) %}
 <form method="post" action="/staff/categories">
   <input type="hidden" name="csrf_token" value="{{ request.session.csrf_token }}">
   {% if entry %}

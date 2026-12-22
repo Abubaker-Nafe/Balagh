@@ -1,3 +1,4 @@
+# Render report and management PDFs with readable Arabic/English text and bounded line wrapping.
 import os
 import unicodedata
 from collections.abc import Iterable
@@ -31,6 +32,7 @@ def report_font() -> str:
     raise RuntimeError("Install DejaVu Sans or Arial for multilingual report PDFs.")
 
 
+# Shape and reorder Arabic text for the PDF renderer when needed.
 def readable_line(text: str) -> str:
     content = "".join(
         char for char in text if unicodedata.category(char) not in ("Cc", "Cf")
@@ -58,6 +60,7 @@ def wrap_lines(text: str, font: str, width: float) -> Iterable[str]:
             rest = rest[end:].lstrip()
 
 
+# Build the report export document from the caller's authorized data.
 def report_pdf(title: str, groups: Iterable[tuple[str, Iterable[str]]]) -> bytes:
     output = BytesIO()
     pdf = canvas.Canvas(output, pagesize=A4, pageCompression=1)

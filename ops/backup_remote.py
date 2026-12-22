@@ -97,6 +97,7 @@ def run_age(*args: str) -> None:
         raise BackupError("The age encryption or decryption failed.")
 
 
+# Encrypt the archive and its manifest using the configured age recipient.
 def encrypt_backup(backup: Path, encrypted: Path, recipient: str) -> None:
     with TemporaryDirectory(prefix=".package-", dir=encrypted.parent) as work:
         bundle = Path(work) / "backup.tar"
@@ -106,6 +107,7 @@ def encrypt_backup(backup: Path, encrypted: Path, recipient: str) -> None:
         run_age("--encrypt", "--recipient", recipient, "--output", str(encrypted), str(bundle))
 
 
+# Validate package contents and extract only expected backup artifacts.
 def extract_backup(bundle: Path, directory: Path) -> None:
     # Extract only the two expected regular files, never paths or links supplied by an archive.
     with tarfile.open(bundle, "r:") as archive:
@@ -133,6 +135,7 @@ def read_marker(client, bucket: str, name: str) -> RemotePoint:
     return RemotePoint.from_marker(content, name)
 
 
+# Download an encrypted object and compare its size and checksum before trusting it.
 def download_verified(client, bucket: str, point: RemotePoint, destination: Path) -> None:
     header = client.head_object(Bucket=bucket, Key=point.object_key)
     if header["ContentLength"] != point.size or header.get("Metadata", {}).get("sha256") != point.sha256:
@@ -142,6 +145,7 @@ def download_verified(client, bucket: str, point: RemotePoint, destination: Path
         raise BackupError("Remote backup failed its downloaded-byte integrity check.")
 
 
+# Upload and verify the ciphertext before writing the completion marker.
 def publish_backup(client, bucket: str, backup: Path, recipient: str) -> RemotePoint:
     verify_backup(backup)
     record = json.loads((backup / MANIFEST).read_text(encoding="utf-8"))
@@ -178,6 +182,7 @@ def select_point(client, bucket: str, name: str | None = None) -> RemotePoint:
     return read_marker(client, bucket, max(names))
 
 
+# Find the latest verified remote point and enforce its age/integrity requirements.
 def check_remote(client, bucket: str, *, name: str | None = None, now: datetime | None = None) -> RemotePoint:
     point = select_point(client, bucket, name)
     point.check_age(now or datetime.now(UTC))
@@ -186,6 +191,7 @@ def check_remote(client, bucket: str, *, name: str | None = None, now: datetime 
     return point
 
 
+# Download and decrypt a verified recovery point using operator-provided recovery credentials.
 def recover_backup(
     client, bucket: str, directory: Path, identity: Path, *, name: str | None = None,
     now: datetime | None = None, allow_stale: bool = False,
@@ -221,6 +227,7 @@ def https_url(value: str, setting: str) -> str:
     return value.rstrip("/")
 
 
+# Notify the configured monitor only through the approved success path.
 def send_signal(url: str, status: str = "") -> bool:
     target = url + ("/" + status if status else "")
     for attempt in range(3):
@@ -235,6 +242,7 @@ def send_signal(url: str, status: str = "") -> bool:
     return False
 
 
+# Coordinate one scheduled export, encrypted publication and successful completion signal.
 def scheduled_backup(client, bucket: str, recipient: str, heartbeat: str,
                      *, client_prefix: tuple[str, ...] = ()) -> RemotePoint:
     send_signal(heartbeat, "start")

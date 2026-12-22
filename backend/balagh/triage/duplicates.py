@@ -1,3 +1,4 @@
+# Duplicate candidate eligibility, geographic distance and evidence-informed similarity ranking.
 from dataclasses import dataclass
 from datetime import timedelta
 from math import asin, cos, radians, sin, sqrt
@@ -44,6 +45,7 @@ class Candidate:
     location_similarity: float | None = None
 
 
+# Exclude a recurrence after a verified repair from the previous incident's duplicate candidates.
 def separate_after_resolution(earlier: Report, later: Report) -> bool:
     closed = earlier.closed_at
     if later.pilot_workflow and earlier.closure_type in (
@@ -57,6 +59,7 @@ def separate_after_resolution(earlier: Report, later: Report) -> bool:
     )
 
 
+# Calculate the approximate geographic distance between report coordinates.
 def distance_meters(first: Report, second: Report) -> float:
     first_lat, second_lat = radians(first.latitude), radians(second.latitude)
     longitude_delta = radians(second.longitude - first.longitude)
@@ -74,6 +77,7 @@ class DuplicateMatch:
     location_similarity: float | None
 
 
+# Filter candidate reports using workflow, category, time and location information.
 def eligible_matches(
     report: Report,
     older_reports: list[Report],
@@ -142,6 +146,7 @@ def eligible_matches(
     return eligible
 
 
+# Combine available text similarity evidence and return ranked possible duplicates.
 def rank_matches(
     report: Report,
     eligible: list[DuplicateMatch],

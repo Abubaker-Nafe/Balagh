@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Use database defaults for the new municipal feature flags so existing deployments retain behavior.
     op.create_table(
         "municipal_ai_settings",
         sa.Column("municipality_id", sa.String(32), sa.ForeignKey("municipalities.id"), primary_key=True),

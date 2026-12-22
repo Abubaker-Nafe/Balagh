@@ -13,6 +13,7 @@ PRIORITY_VALUES = "('low', 'medium', 'high', 'critical')"
 
 
 def upgrade() -> None:
+    # Add nullable official priority and repair time before introducing separate analysis records.
     op.add_column("reports", sa.Column("priority", sa.String(16)))
     op.add_column("reports", sa.Column("repaired_at", sa.DateTime(timezone=True)))
     op.create_check_constraint(

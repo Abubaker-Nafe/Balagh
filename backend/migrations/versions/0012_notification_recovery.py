@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Store the retry cycle offset separately from total attempts so recovery preserves history.
     op.add_column(
         "telegram_jobs",
         sa.Column(

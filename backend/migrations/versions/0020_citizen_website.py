@@ -22,6 +22,7 @@ def create_credentials(table: str, *columns: sa.Column) -> None:
 
 
 def upgrade() -> None:
+    # Separate short-lived single-use login grants from revocable website sessions and citizen feedback.
     create_credentials("website_login_tokens", sa.Column("used_at", sa.DateTime(timezone=True)))
     create_credentials(
         "citizen_web_sessions",

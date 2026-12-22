@@ -1,6 +1,8 @@
+# Shared CSV cell escaping and response construction for downloadable staff exports.
 from fastapi import Response
 
 
+# Escape spreadsheet-formula prefixes in user-controlled exported text.
 def safe_csv_cell(value):
     if isinstance(value, str) and (
         value.startswith(("\t", "\r", "\n")) or value.lstrip("\ufeff \t\r\n").startswith(("=", "+", "-", "@"))

@@ -1,4 +1,4 @@
-{% extends "citizen_base.html" %}
+{# Citizen-safe report details, timeline, feedback and reopening controls supplied by ownership-checked routes. #}{% extends "citizen_base.html" %}
 {% block title %}{{ report.reference }} · بلاغ{% endblock %}
 {% block content %}
 <header class="page-heading"><a class="back-link" href="/citizen/reports">بلاغاتي</a><div class="detail-title"><h1><bdi>{{ report.reference }}</bdi></h1><span class="status-chip report-status-{{ report.status }}">{{ status_labels[report.status] }}</span></div></header>

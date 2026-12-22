@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Index provider request timestamps for shared budget checks and municipal usage review.
     op.create_table(
         "provider_requests",
         sa.Column("id", sa.BigInteger(), primary_key=True),

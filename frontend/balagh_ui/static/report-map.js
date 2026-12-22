@@ -1,3 +1,4 @@
+// Render the server-authorized coordinates and hotspot cells in Leaflet, with optional street-map tiles.
 const mapElement = document.querySelector("#report-map");
 const mapData = document.querySelector("#report-map-data");
 if (mapElement && mapData && window.L) {
@@ -16,6 +17,7 @@ if (mapElement && mapData && window.L) {
       .bindTooltip(String(cell.reports))
       .addTo(reportMap);
   }
+  // Build report links from scoped pin IDs using safe DOM text nodes.
   for (const pin of data.pins) {
     const href = document.createElement("a");
     href.href = data.report_path + pin.id;
@@ -25,6 +27,7 @@ if (mapElement && mapData && window.L) {
       .addTo(reportMap);
   }
 
+  // Load street tiles only when requested, preserving existing markers if the provider fails.
   const tileButton = document.querySelector("#map-show-tiles");
   if (tileButton) {
     const status = document.querySelector("#map-tile-status");

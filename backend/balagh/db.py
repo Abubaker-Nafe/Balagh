@@ -1,9 +1,11 @@
+# Database connection construction and shared catalog lookups for both the API and Worker.
 from sqlalchemy import Engine, create_engine, event, make_url, select
 from sqlalchemy.orm import Session
 
 from balagh.models import ReportCategory
 
 
+# Create the SQLAlchemy engine using the configured database URL and private schema when requested.
 def open_database(database_url: str, database_schema: str | None = None) -> Engine:
     url = make_url(database_url)
     if url.get_backend_name() != "postgresql":
@@ -24,6 +26,7 @@ def open_database(database_url: str, database_schema: str | None = None) -> Engi
     return engine
 
 
+# Restrict database resolution to the intended schema for application connections.
 def set_private_search_path(connection, _record) -> None:
     autocommit = connection.autocommit
     connection.autocommit = True
@@ -40,6 +43,7 @@ def department_for_category(
     return entry.department_id if entry else None
 
 
+# Look up the municipality's category record used for current configuration and workflow decisions.
 def find_category(
     session: Session, municipality_id: str, code: str | None, *, lock: bool = False,
 ) -> ReportCategory | None:
@@ -49,6 +53,7 @@ def find_category(
     return session.scalar(query.with_for_update(read=True) if lock else query)
 
 
+# Read the municipality's configured category catalog for intake and staff forms.
 def municipal_categories(
     session: Session, municipality_id: str, *, active_only: bool = False
 ) -> list[ReportCategory]:

@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Add optional citizen/input fields and workflow timing while retaining historical report statuses.
     op.add_column("report_drafts", sa.Column("input_method", sa.String(16)))
     op.add_column(
         "reports",

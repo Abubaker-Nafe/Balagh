@@ -1,3 +1,4 @@
+// Manage the side-panel conversation and asynchronously reload authorized run fragments as the Worker completes.
 (() => {
   const storageKey = "balagh.policy-assistant.v1";
   const runPath = /^\/staff\/knowledge\/search\/runs\/\d+$/;
@@ -27,6 +28,7 @@
   const active = new Set();
   let available = true;
 
+  // Load only recent messages tied to this staff session's context.
   function readMessages() {
     try {
       const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
@@ -55,6 +57,7 @@
     form.setAttribute("aria-busy", String(active.size > 0));
   }
 
+  // Clear the conversation when the account or its authorization context changes.
   function clearSession() {
     available = false;
     lifetime.abort();
@@ -85,6 +88,7 @@
     if (dialog.open && entry === messages.at(-1)) conversation.scrollTop = entry.element.offsetTop;
   }
 
+  // Build a safe question/answer pair using text nodes and a separate result container.
   function addTurn(entry) {
     const turn = document.createElement("article");
     turn.className = "policy-turn";
@@ -121,6 +125,7 @@
     entry.reply.replaceChildren(box);
   }
 
+  // Fetch the same-origin result fragment and reject authorization or response-shape changes.
   async function requestResult(url, options = {}) {
     const response = await fetch(url, {
       cache: "no-store", credentials: "same-origin", ...options,
@@ -153,6 +158,7 @@
     return {state, url: result.dataset.runUrl, element: document.importNode(result, true)};
   }
 
+  // Attach the server-rendered result and retain its run reference for navigation.
   function display(entry, result) {
     if (!available) return;
     entry.runUrl = result.url;
@@ -167,6 +173,7 @@
   const isPending = result => result.state === "pending" || result.state === "sending";
   const retryable = error => error.retryable || error instanceof TypeError || error.name === "TimeoutError";
 
+  // Wait for the existing durable job instead of submitting the same question again.
   async function poll(entry) {
     const deadline = Date.now() + 120000;
     while (available && Date.now() < deadline) {
@@ -184,6 +191,7 @@
       () => refresh(entry), "Check result again");
   }
 
+  // Reload a remembered result after navigating to another staff page.
   async function refresh(entry) {
     if (!available || active.has(entry)) return;
     if (!entry.runUrl) {
@@ -205,6 +213,7 @@
     }
   }
 
+  // Send the question once and continue tracking its returned background run.
   async function submit(entry) {
     if (!available || active.size > 0) return;
     entry.runUrl = null;

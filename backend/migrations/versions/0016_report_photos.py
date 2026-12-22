@@ -22,6 +22,7 @@ def draft_states(*, photos: bool) -> None:
 
 
 def upgrade() -> None:
+    # Snapshot pilot mode on drafts and add positions to preserve earlier single-photo records.
     op.add_column(
         "report_drafts",
         sa.Column(

@@ -1,3 +1,4 @@
+# Verify that the fixed synthetic evaluation split, policy snapshot and scoring detect meaningful triage errors.
 import pytest
 from sqlalchemy import select
 

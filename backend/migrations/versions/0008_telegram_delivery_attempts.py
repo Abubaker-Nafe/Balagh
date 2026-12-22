@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Use job ID and attempt number to preserve each delivery outcome independently.
     op.create_table(
         "telegram_delivery_attempts",
         sa.Column("job_id", sa.BigInteger(), sa.ForeignKey("telegram_jobs.id"), primary_key=True),

@@ -1,3 +1,4 @@
+# Administrator view for municipality-scoped provider usage, request outcomes and estimated costs.
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Annotated

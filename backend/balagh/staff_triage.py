@@ -1,3 +1,4 @@
+# Authorized staff analysis requests, individual recommendation decisions and duplicate confirmation routes.
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -65,6 +66,7 @@ def review_report(
     return report
 
 
+# Require that a staff decision targets the current analysis version.
 def current_analysis(
     session: Session, report: Report, analysis_id: int
 ) -> TriageAnalysis:
@@ -109,6 +111,7 @@ def run_analysis(
     return back_to_report(request, report_id)
 
 
+# Queue a new version of the report analysis while retaining earlier results and staff decisions.
 @router.post("/{report_id}/triage/{job_id}/reanalyze")
 def request_reanalysis(
     request: Request,
@@ -249,6 +252,7 @@ def decide_suggestion(
     return back_to_report(request, report_id)
 
 
+# Validate field-specific staff authority and stale versions before recording a recommendation decision.
 @router.post("/{report_id}/triage/{analysis_id}/suggestions/{kind}")
 def decide_pilot_suggestion(
     request: Request,
@@ -333,6 +337,7 @@ def decide_pilot_suggestion(
     return back_to_report(request, report.id)
 
 
+# Validate the selected candidate and staff permission before applying or dismissing the relationship.
 @router.post("/{report_id}/triage/{analysis_id}/duplicates/{matched_id}")
 def decide_duplicate(
     request: Request,

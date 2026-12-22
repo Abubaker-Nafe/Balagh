@@ -1,3 +1,4 @@
+# Operational statistics for reassignment, feedback, processing and elapsed time within the selected report filters.
 from sqlalchemy import (
     DateTime,
     String,

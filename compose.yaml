@@ -1,3 +1,4 @@
+# Shared application image and environment used by the local services.
 x-balagh: &balagh
   build:
     context: .
@@ -22,6 +23,7 @@ services:
       timeout: 3s
       retries: 20
 
+  # Initialize the isolated local database before starting dependent services.
   migrate:
     <<: *balagh
     command: ["sh", "-c", "alembic upgrade head && python -m balagh seed-reviewer"]
@@ -44,6 +46,7 @@ services:
       timeout: 4s
       retries: 12
 
+  # Background processing has no published host port; its model cache survives recreation.
   worker:
     <<: *balagh
     image: balagh-worker:local

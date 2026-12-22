@@ -1,3 +1,4 @@
+# Seed synthetic triage demonstration reports and policy rules for expressly approved test environments.
 from datetime import UTC, datetime, timedelta
 from uuid import NAMESPACE_URL, uuid5
 

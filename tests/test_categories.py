@@ -1,3 +1,4 @@
+# Check category mappings, targets, deactivation, stale Telegram selection and Admin authorization.
 from sqlalchemy import select
 
 from balagh.models import (

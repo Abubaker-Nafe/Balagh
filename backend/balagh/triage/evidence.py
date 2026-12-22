@@ -1,3 +1,4 @@
+# Extract typed findings from confirmed descriptions and separate photo observations, then verify grounding against source text.
 import json
 import re
 import unicodedata
@@ -179,6 +180,7 @@ class EvidenceProvider(Protocol):
     def extract(self, excerpts: list[Excerpt]) -> list[Finding]: ...
 
 
+# Ask Groq for structured evidence findings tied to the supplied excerpts.
 class GroqEvidenceProvider:
     def __init__(self, client: GroqClient, model: str) -> None:
         self._client = client
@@ -222,6 +224,7 @@ class GroqEvidenceProvider:
         return findings
 
 
+# Create separate labeled excerpts for citizen text and each available photo observation.
 def report_excerpts(
     description: str, photos: tuple[tuple[int, str], ...]
 ) -> list[Excerpt]:
@@ -239,6 +242,7 @@ def report_excerpts(
     return excerpts
 
 
+# Interpret a proposed finding against the specified evidence context.
 def assess_fact(fact: Fact, value: str, source: str) -> Assessment | None:
     if fact == "water_leak":
         qualifies = mentions(
@@ -291,6 +295,7 @@ def assess_fact(fact: Fact, value: str, source: str) -> Assessment | None:
     return "present"
 
 
+# Validate source references, quoted evidence and supported facts before policy evaluation.
 def verify_observations(
     excerpts: list[Excerpt], findings: list[Finding]
 ) -> list[Observation]:
@@ -347,6 +352,7 @@ def has_unqualified_school_access(value: str) -> bool:
     )
 
 
+# Check whether the referenced school access details actually agree across the evidence.
 def same_school_access(description: str, photo: str) -> bool:
     description_names = school_names(description)
     photo_names = school_names(photo)
@@ -378,6 +384,7 @@ def photo_links_blockage_to_issue(photo: str, issues: tuple[str, ...]) -> bool:
     return False
 
 
+# Allow photo evidence to support escalation only where it grounds blockage of the same reported incident.
 def school_blockage_observations(
     description: str, observations: list[Observation], confirmed_facts: set[str]
 ) -> list[int]:

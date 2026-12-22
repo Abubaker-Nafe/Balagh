@@ -16,6 +16,7 @@ STATES = (
 
 
 def upgrade() -> None:
+    # Give older drafts an expiry value and extend the state constraint to admit expiration.
     op.add_column(
         "report_drafts",
         sa.Column(

@@ -1,7 +1,9 @@
+// Exchange the single-use fragment token for an authenticated citizen session, then redirect to personal reports.
 const token = new URLSearchParams(location.hash.slice(1)).get("token");
 const status = document.querySelector("#exchange-status");
 
 if (token) {
+  // Remove the token from browser history before making the server-side exchange.
   history.replaceState(null, "", location.pathname);
   status.textContent = "جارٍ تسجيل الدخول…";
   try {

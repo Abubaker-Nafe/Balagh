@@ -1,3 +1,4 @@
+# Exercise the Analytics Agent's registered tools, read-only access, job lifecycle, role scope and limits.
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 

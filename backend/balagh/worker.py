@@ -1,3 +1,4 @@
+# Durable background execution for Telegram messages, ASR, photo observations, triage, knowledge ingestion and staff agent jobs.
 import logging
 import time
 from datetime import UTC, datetime, timedelta
@@ -79,6 +80,7 @@ class MediaResult(Enum):
     DISABLED = auto()
 
 
+# Select one due or expired-leased job under a row lock, enforce retry limits, and wait for photo processing before triage.
 def claim_next(
     session: Session, now: datetime, kinds: tuple[str, ...] | None = None,
     *, media_models: MediaModels | None = None,
@@ -140,6 +142,7 @@ def claim_next(
     )
 
 
+# Append the outcome and Telegram message ID for a completed notification attempt.
 def record_delivery_attempt(
     session: Session,
     job: TelegramJob,
@@ -159,6 +162,7 @@ def record_delivery_attempt(
         )
 
 
+# Release the lease, schedule bounded retry or persist the terminal result and its audit information.
 def finish_job(
     session: Session,
     job: TelegramJob,
@@ -213,6 +217,7 @@ def finish_job(
         finish_staff_agent(session, job, result if isinstance(result, (AnalyticsOutcome, PolicySearchResult)) else None)
 
 
+# Recheck ownership of the claim before committing the job outcome.
 def finish_claim(
     session: Session,
     claim: Claim,
@@ -229,6 +234,7 @@ def finish_claim(
     return job.state
 
 
+# Use the appropriate media adapter for the claimed transcription or photo observation job.
 def process_media(
     sessions: sessionmaker[Session], claim: Claim, media: MediaProcessor,
     *, municipal_ai_settings_enabled: bool = False,
@@ -274,6 +280,7 @@ def process_media(
         return media.provider.observe(jpeg)
 
 
+# Claim one unit of work, select the configured processor, then finalize the attempt safely.
 def deliver_next(
     sessions: sessionmaker[Session],
     sender: MessageSender,
@@ -395,6 +402,7 @@ def deliver_next(
     return True
 
 
+# Create the local E5 answer service and schedule reviewed corpus synchronization when configured.
 def configure_jenin(
     settings: Settings, sessions: sessionmaker[Session], groq: GroqClient,
 ) -> JeninAnswers | None:
@@ -429,6 +437,7 @@ def configure_jenin(
     )
 
 
+# Initialize configured services and repeatedly process due work while recording Worker health.
 def main() -> None:
     settings = Settings()
     website_links = WebsiteLinks.from_settings(settings)

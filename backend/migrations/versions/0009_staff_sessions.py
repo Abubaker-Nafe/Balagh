@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Persist hashed staff session credentials and index session ownership for revocation.
     op.create_table(
         "staff_sessions",
         sa.Column("token_hash", sa.String(64), primary_key=True),

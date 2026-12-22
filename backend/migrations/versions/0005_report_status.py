@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Default existing reports to open, then backfill closed status from recorded repair time.
     op.add_column(
         "reports",
         sa.Column("status", sa.String(16), nullable=False, server_default="open"),

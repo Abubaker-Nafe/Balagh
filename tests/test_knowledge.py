@@ -1,3 +1,4 @@
+# Exercise document versioning, ingestion, staff policy answers, public/private scope and job recovery.
 import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -56,6 +57,7 @@ def settings(settings):
     return settings.model_copy(update={"knowledge_base_enabled": True, "municipal_ai_settings_enabled": True})
 
 
+# Deterministic local vectors isolate database ranking and source permissions from external model calls.
 class FixtureKnowledgeEmbeddings:
     def __init__(self, *, fail=False):
         self.fail = fail

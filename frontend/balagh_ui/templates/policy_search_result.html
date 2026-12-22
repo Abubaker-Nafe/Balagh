@@ -1,4 +1,4 @@
-{% set state = job.state if job else 'sent' if question else 'idle' %}
+{# Result fragment for queued, failed and completed searches, with grounded answers and matching sources. #}{% set state = job.state if job else 'sent' if question else 'idle' %}
 <section id="policy-search-result" class="panel detail-panel policy-result" data-state="{{ state }}"
          {% if job %}data-run-url="/staff/knowledge/search/runs/{{ job.id }}"{% endif %} aria-live="polite"{% if state == 'idle' %} hidden{% endif %}>
   {% if state in ('pending', 'sending') %}
@@ -14,7 +14,7 @@
   <p>Try searching again when the issue is resolved.</p>
   {% elif state == 'sent' %}
   <h2>Answer</h2>
-  {% if answers %}
+  {# The server supplies only currently authorized, validated citations. #}{% if answers %}
   {% if answer_status == 'partial' %}<p class="policy-no-answer">The available policy sources provide the following guidance. They do not establish every requested detail.</p>{% endif %}
   {% if selection_unavailable %}<p class="field-caption">AI answer selection was temporarily unavailable. Showing a verified local excerpt.</p>{% endif %}
   {% for answer in answers %}
@@ -26,7 +26,7 @@
   {% else %}
   <p class="policy-no-answer" role="status">No verified source supports an answer to this question.</p>
   {% endif %}
-  {% if sources %}
+  {# Keep related source matches below the answer so staff can inspect them. #}{% if sources %}
   <h2 class="policy-matches-title">Matching sources</h2>
   <ul class="record-list policy-source-list">
     {% for source in sources %}

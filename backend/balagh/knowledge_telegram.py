@@ -1,3 +1,4 @@
+# Manage the citizen's question session and enqueue public Knowledge Base requests independently of the report draft.
 from datetime import UTC, datetime, timedelta
 from html import escape
 from typing import Literal
@@ -53,6 +54,7 @@ def enter_question_mode(session: Session, chat_id: int, now: datetime) -> None:
         session.add(KnowledgeConversation(citizen_id=chat_id, expires_at=expires_at))
 
 
+# Recognize the ask menu or command and queue the question with its configured municipality.
 def handle_knowledge_input(
     session: Session, chat_id: int, event_key: str, now: datetime, *,
     callback: str | None, text: str, available: bool = True,
@@ -99,6 +101,7 @@ def handle_knowledge_input(
     return True
 
 
+# Use the non-Jenin public retrieval path, persist the lookup and recheck the cited source before rendering.
 def public_answer_payload(
     session: Session, claim: Claim, provider: EmbeddingProvider | None, *,
     enabled: bool, public_base_url: str,

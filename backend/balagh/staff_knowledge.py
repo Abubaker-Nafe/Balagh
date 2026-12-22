@@ -1,3 +1,4 @@
+# Knowledge Base routes for authorized search, version upload/review/activation and staff/public source pages.
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import PurePosixPath
@@ -72,6 +73,7 @@ def require_knowledge(request: Request) -> None:
         raise HTTPException(status_code=404, detail="Knowledge Base is unavailable.")
 
 
+# Enforce staff permission and the municipal search switch before search or source access.
 def require_policy_search(request: Request, session: DatabaseSession, reviewer: StaffUser):
     require_knowledge(request)
     require_action(reviewer, "search_knowledge")
@@ -93,6 +95,7 @@ def knowledge_scope(request: Request, session: DatabaseSession, reviewer: StaffU
     }
 
 
+# Fetch a document inside the Administrator's municipality, optionally locking it for changes.
 def admin_document(session: DatabaseSession, reviewer: StaffUser, document_id: int, *, lock=False):
     query = select(KnowledgeDocument).where(
         KnowledgeDocument.id == document_id,
@@ -105,6 +108,7 @@ def admin_document(session: DatabaseSession, reviewer: StaffUser, document_id: i
     return document
 
 
+# Validate supported document format and upload size before creating a version.
 def valid_upload(file: UploadFile) -> tuple[str, str, bytes]:
     try:
         name = clean_text(PurePosixPath((file.filename or "").replace("\\", "/")).name)
@@ -128,6 +132,7 @@ def audit_change(session, reviewer, document, action, before, after) -> None:
     ))
 
 
+# Store a fresh immutable document version and its durable ingestion job.
 def enqueue_version(
     session, reviewer, document, upload, *,
     access_scope: str, department_id: int | None, reindex_of: int | None = None,
@@ -160,6 +165,7 @@ def knowledge_search(request: Request, session: DatabaseSession, reviewer: PageR
     })
 
 
+# Validate the question and enqueue a scoped search, returning a result location.
 @router.post("/search")
 def search_sources(
     request: Request, session: DatabaseSession, reviewer: Reviewer,
@@ -192,6 +198,7 @@ def search_sources(
     })
 
 
+# Revalidate the requesting staff scope and every saved citation before rendering the answer.
 @router.get("/search/runs/{job_id:int}")
 def policy_search_run(
     request: Request, session: DatabaseSession, job_id: int, fragment: bool = False,
@@ -239,6 +246,7 @@ def staff_source(request: Request, session: DatabaseSession, reviewer: PageRevie
     return templates.TemplateResponse(request, "knowledge_source.html", {"reviewer": reviewer, "source": sources[0]})
 
 
+# Return a public source only when it is active in the configured citizen Q&A municipality.
 @public_router.get("/sources/{chunk_id:int}")
 def public_source(request: Request, session: DatabaseSession, chunk_id: int):
     require_knowledge(request)
@@ -331,6 +339,7 @@ def document_detail(request: Request, session: DatabaseSession, reviewer: PageRe
     )
 
 
+# Show indexed extracted sections for Admin review prior to activation.
 @router.get("/{document_id:int}/versions/{version_number:int}")
 def preview_version(
     request: Request, session: DatabaseSession, reviewer: PageReviewer, document_id: int, version_number: int,
@@ -386,6 +395,7 @@ def replace_document(
     return RedirectResponse(f"/staff/knowledge/{document_id}", status_code=303)
 
 
+# Validate version state, concurrency and public-release approval before changing activation or indexing.
 @router.post("/{document_id:int}/actions")
 def change_document(
     request: Request, session: DatabaseSession, reviewer: Reviewer, document_id: int,

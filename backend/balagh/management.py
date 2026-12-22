@@ -1,3 +1,4 @@
+# Shared report date/category/status filtering and time/compliance aggregates for management and exports.
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from urllib.parse import urlencode
@@ -41,6 +42,7 @@ class ReportingWindow:
         })
 
 
+# Resolve an inclusive date selection into UTC query boundaries.
 def reporting_window(filters: ReportFilters, reviewer: StaffUser, today: date) -> ReportingWindow:
     last_day = filters.date_to or today
     first_day = filters.date_from or date.fromordinal(max(1, last_day.toordinal() - 29))
@@ -53,6 +55,7 @@ def reporting_window(filters: ReportFilters, reviewer: StaffUser, today: date) -
     return ReportingWindow(first_day, last_day, filters)
 
 
+# Create the reusable report-filter predicates for the authorized staff view.
 def report_conditions(window: ReportingWindow, reviewer: StaffUser):
     filters = window.filters
     conditions = [
@@ -80,6 +83,7 @@ def category_join():
     return and_(ReportCategory.code == Report.category, ReportCategory.municipality_id == Report.municipality_id)
 
 
+# Derive operational counts and timing metrics from scoped report data.
 def management_metrics(session, conditions, now):
     reports = (
         select(
@@ -170,5 +174,6 @@ def report_volume(session, conditions, *, limit: int | None = None):
     ).all()
 
 
+# Calculate compliance using reports that have the applicable deadline and milestone.
 def compliance(met: int, eligible: int) -> str:
     return f"{100 * met / eligible:.1f}% ({met}/{eligible})" if eligible else "No measured targets"

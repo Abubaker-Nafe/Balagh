@@ -1,3 +1,4 @@
+# Measure representative analytics job timings against the release performance target in an isolated environment.
 import os
 from concurrent.futures import ThreadPoolExecutor
 from math import ceil

@@ -1,3 +1,4 @@
+# Read saved independent suggestion decisions and track the report version reviewed by staff.
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal

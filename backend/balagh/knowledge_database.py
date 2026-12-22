@@ -1,3 +1,4 @@
+# Shared schema search-path statement for knowledge queries that use PostgreSQL extensions.
 from sqlalchemy import text
 
 # Extensions may already be installed in a different schema on a hosted database.

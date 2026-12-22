@@ -1,3 +1,4 @@
+# Verify that ordinary runtime writes cannot rewrite or remove append-only audit records.
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError

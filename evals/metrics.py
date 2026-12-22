@@ -1,3 +1,4 @@
+# Score department, priority and duplicate predictions against expected fixture labels, including abstentions and errors.
 from balagh.models import PRIORITIES
 from balagh.triage.duplicates import TOP_K_DUPLICATES
 

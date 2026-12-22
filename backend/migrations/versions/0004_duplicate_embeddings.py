@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Constrain optional cosine similarity to the supported range used by the duplicate ranker.
     op.add_column("duplicate_candidates", sa.Column("semantic_similarity", sa.Float()))
     op.create_check_constraint(
         "duplicate_semantic_similarity_range",

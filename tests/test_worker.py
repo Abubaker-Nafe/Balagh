@@ -1,3 +1,4 @@
+# Simulate Telegram delivery and test durable queue leases, backoff, retry exhaustion and notification evidence.
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -15,6 +16,7 @@ from balagh.worker import (
 )
 
 
+# Capture the messages sent by the real Worker without contacting Telegram.
 class FakeTelegram:
     def __init__(self):
         self.deliveries = []

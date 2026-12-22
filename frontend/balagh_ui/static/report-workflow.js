@@ -1,3 +1,4 @@
+// Show the form corresponding to the selected workflow action; each action retains its own required fields.
 const workflow = document.querySelector("[data-report-workflow]");
 const picker = workflow.querySelector("[data-workflow-picker]");
 const select = picker.querySelector("select");

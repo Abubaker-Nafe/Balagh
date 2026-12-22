@@ -1,3 +1,4 @@
+# Resolve per-municipality AI switches with behavior-preserving defaults for optional capabilities.
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
@@ -18,6 +19,7 @@ class AIFeatures(BaseModel):
 DEFAULT_AI_FEATURES = AIFeatures(**dict.fromkeys(AIFeatures.model_fields, True))
 
 
+# Read the scope's enabled AI features and use defaults when the integration is not configured.
 def municipal_ai_features(session: Session, municipality_id: str, configured: bool) -> AIFeatures:
     if configured:
         row = session.get(MunicipalAISettings, municipality_id)

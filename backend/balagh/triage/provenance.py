@@ -1,3 +1,4 @@
+# Typed metadata for the evidence/model behind routing, category, priority and duplicate proposals.
 from pydantic import BaseModel, ValidationError
 
 from balagh.models import TelegramJob
@@ -39,6 +40,7 @@ class SuggestionProvenance(BaseModel):
     duplicates: dict[int, DuplicateEvidence]
 
 
+# Use supported extracted facts to suggest a category correction when appropriate.
 def find_category_hint(observations: list[Observation], submitted: str) -> CategoryHint | None:
     if submitted not in FACT_CATEGORIES.values():
         return None

@@ -1,3 +1,4 @@
+# Cache report vectors by report, municipality, model revision and exact normalized input.
 import logging
 from hashlib import sha256
 

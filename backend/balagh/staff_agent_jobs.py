@@ -1,3 +1,4 @@
+# Queue, execute and display scoped Policy Assistant and Analytics runs using the same durable Worker.
 from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
@@ -111,6 +112,7 @@ class PolicySearchResult(BaseModel):
 StaffAgentResult = AnalyticsOutcome | PolicySearchResult
 
 
+# Persist the question and the staff member's current authorization scope for the background job.
 def queue_staff_agent(
     session: Session, staff: StaffUser, kind: StaffAgentKind, question: str,
     *, filters: ReportFilters | None = None,
@@ -129,6 +131,7 @@ def queue_staff_agent(
     return job
 
 
+# Return a saved run only if the current caller still has permission under its captured scope.
 def staff_agent_run(session: Session, staff: StaffUser, kind: StaffAgentKind, job_id: int) -> TelegramJob:
     job = session.get(TelegramJob, job_id)
     if job is None or job.kind != kind:
@@ -142,6 +145,7 @@ def staff_agent_run(session: Session, staff: StaffUser, kind: StaffAgentKind, jo
     return job
 
 
+# Retrieve eligible passages, extract Internal answers locally and use Groq only for eligible Public evidence.
 def run_policy_search(
     session: Session, staff: StaffUser, question: str, jenin_municipality: str | None,
     jenin_embeddings: JeninEmbeddings | None, groq: GroqClient | None = None,
@@ -204,6 +208,7 @@ def run_policy_search(
     )
 
 
+# Recheck the captured scope and dispatch the permitted policy or analytics workload.
 def run_staff_agent(
     sessions: sessionmaker[Session], claim: Claim, reader: AnalyticsReader | None,
     *, municipal_ai_settings_enabled: bool, jenin_municipality: str | None,
@@ -244,6 +249,7 @@ def run_staff_agent(
         raise JobError("The staff agent query could not complete.") from None
 
 
+# Persist a validated run result and clear raw terminal input from the job.
 def finish_staff_agent(session: Session, job: TelegramJob, result: StaffAgentResult | None) -> None:
     payload = dict(job.payload)
     try:

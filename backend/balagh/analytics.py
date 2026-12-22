@@ -1,3 +1,4 @@
+# Seven bounded reporting tools turn staff questions and date/category filters into scoped, aggregated results.
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
@@ -74,6 +75,7 @@ OUT_OF_SCOPE = re.compile(
 MUNICIPAL_SCOPE = re.compile(r"\b(?:municipality wide|whole municipality|all departments|across departments|كل الاقسام|كل البلدية)\b")
 
 
+# Map supported natural-language terms to a registered reporting tool.
 def choose_tool(question: str) -> ToolName | None:
     text = search_text(question)
     if OUT_OF_SCOPE.search(text):
@@ -102,6 +104,7 @@ def choose_tool(question: str) -> ToolName | None:
     return None
 
 
+# Resolve the question's date range using the supplied filters and current time.
 def select_window(question: str, filters: ReportFilters, reviewer: StaffUser, today: date) -> ReportingWindow:
     if reviewer.role == "head" and MUNICIPAL_SCOPE.search(search_text(question)):
         raise HTTPException(status_code=403, detail="Department Heads can query their own department.")
@@ -137,6 +140,7 @@ def select_window(question: str, filters: ReportFilters, reviewer: StaffUser, to
     return window
 
 
+# Match a supported category name or phrase against the municipal catalog.
 def infer_category(query, window: ReportingWindow, question: str, reviewer: StaffUser) -> ReportingWindow:
     if window.filters.category:
         return window
@@ -173,6 +177,7 @@ def infer_category(query, window: ReportingWindow, question: str, reviewer: Staf
                            window.filters.model_copy(update={"category": next(iter(codes))}))
 
 
+# Construct a comparable previous interval for period-over-period statistics.
 def prior_window(window: ReportingWindow) -> ReportingWindow:
     span = window.last_day - window.first_day + timedelta(days=1)
     if window.first_day.toordinal() <= span.days:
@@ -195,6 +200,7 @@ def measured(value) -> float | None:
     return round(float(value), 2) if value is not None else None
 
 
+# Aggregate scoped report counts and status totals for the requested window.
 def report_statistics(query, conditions, now) -> ToolResult:
     metrics = management_metrics(query, conditions, now)
     volume = report_volume(query, conditions, limit=MAX_ANALYTICS_ROWS + 1)
@@ -210,6 +216,7 @@ def report_statistics(query, conditions, now) -> ToolResult:
     })
 
 
+# Summarize each eligible department's work using the same report filters.
 def department_workload(query, conditions, now) -> ToolResult:
     department = func.coalesce(Department.name, "Unassigned")
     overdue = func.count().filter(Report.operational_due_at < now)
@@ -277,6 +284,7 @@ def category_distribution(query, conditions, earlier_conditions, earlier) -> Too
     return ToolResult(("Category", "Reports", "Share (%)", "Prior reports", "Change"), rows, comparison=earlier)
 
 
+# Dispatch only a recognized tool, using its validated window and authorized database query.
 def run_tool(query, name: ToolName, window: ReportingWindow, reviewer: StaffUser, now: datetime) -> ToolResult:
     conditions = report_conditions(window, reviewer)
     if name == "report_statistics":

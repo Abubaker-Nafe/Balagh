@@ -1,3 +1,4 @@
+# Record individual ASR and vision attempts, model provenance and outcomes on durable processing jobs.
 from datetime import datetime
 from typing import Literal
 
@@ -31,6 +32,7 @@ def media_attempts(payload: dict) -> list[MediaAttempt]:
         return []
 
 
+# Attach the provider and model information for the new attempt.
 def start_media_attempt(
     job: TelegramJob, now: datetime, provider: str | None, model: str | None,
 ) -> None:
@@ -41,6 +43,7 @@ def start_media_attempt(
     job.payload = {**job.payload, MEDIA_ATTEMPTS_FIELD: attempt_list.dump_python(attempts, mode="json")}
 
 
+# Record the completed, failed or superseded attempt for staff inspection.
 def finish_media_attempt(job: TelegramJob, now: datetime, state: MediaState) -> None:
     attempts = media_attempts(job.payload)
     if attempts and attempts[-1].attempt == job.attempts and attempts[-1].state == "running":

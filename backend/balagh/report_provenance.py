@@ -1,3 +1,4 @@
+# Recover the original citizen input method from durable submission provenance where available.
 from dataclasses import dataclass
 from typing import Literal, TypeGuard
 

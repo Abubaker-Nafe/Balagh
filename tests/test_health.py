@@ -1,3 +1,4 @@
+# Check database readiness and privacy-conscious server request logging.
 import logging
 from uuid import UUID
 

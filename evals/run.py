@@ -1,3 +1,4 @@
+# Run the same synthetic report cases through the configured evaluation pipeline and write comparable metrics.
 import argparse
 import hashlib
 import json
@@ -113,6 +114,7 @@ def evidence_department(observations: list[Observation]) -> str | None:
     return departments[0] if len(departments) == 1 else None
 
 
+# Evaluate one report with the fixed policy and evidence configuration and collect its predicted outcomes.
 def evaluate_case(
     case: EvaluationCase,
     workflow: TriageWorkflow,
@@ -159,6 +161,7 @@ def evaluate_case(
     )
 
 
+# Aggregate case predictions into comparable routing, priority and duplicate metrics.
 def summarize(results: list[CaseResult]) -> dict:
     departments = [item.case.expected_department for item in results]
     priorities = [item.case.expected_priority for item in results]
@@ -194,6 +197,7 @@ def summarize(results: list[CaseResult]) -> dict:
     }
 
 
+# Select evaluation settings and write the synthetic result record for review.
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Evaluate Balagh on fixed synthetic reports."

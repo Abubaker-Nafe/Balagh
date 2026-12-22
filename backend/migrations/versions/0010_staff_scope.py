@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Add department membership and report assignee references before extending assignment audit history.
     op.add_column(
         "staff_users",
         sa.Column("department_id", sa.Integer(), sa.ForeignKey("departments.id")),

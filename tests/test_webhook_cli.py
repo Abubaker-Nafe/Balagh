@@ -1,3 +1,4 @@
+# Verify webhook preflight and explicit registration with fixture Telegram responses.
 import json
 
 import httpx

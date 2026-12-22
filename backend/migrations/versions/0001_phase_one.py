@@ -11,6 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Create parent identities first so later report and workflow tables can reference them.
     municipalities = op.create_table(
         "municipalities",
         sa.Column("id", sa.String(length=32), nullable=False),

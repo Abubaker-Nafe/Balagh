@@ -1,3 +1,4 @@
+# Dedicated analytics connection and query helpers enforce read-only, scoped, time-bounded access.
 from contextlib import contextmanager
 from time import monotonic
 
@@ -46,6 +47,7 @@ class AnalyticsUnavailable(Exception):
     pass
 
 
+# Install the limited SELECT permissions needed by the analytics tools for the configured database role.
 def grant_analytics_reads(connection: Connection, *, schema: str, role: str) -> None:
     quote = connection.dialect.identifier_preparer.quote_identifier
     connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA {quote(schema)} TO {quote(role)}")
@@ -54,6 +56,7 @@ def grant_analytics_reads(connection: Connection, *, schema: str, role: str) -> 
         connection.exec_driver_sql(f"GRANT SELECT ({names}) ON {quote(schema)}.{quote(table)} TO {quote(role)}")
 
 
+# Expose approved reporting queries with the applicable scope and execution constraints.
 class AnalyticsQuery:
     def __init__(self, connection: Connection, deadline: float):
         self._connection = connection
@@ -69,6 +72,7 @@ class AnalyticsQuery:
         return self._connection.execute(query)
 
 
+# Open read-only reporting transactions and enforce the configured database limits.
 class AnalyticsReader:
     def __init__(self, engine: Engine):
         self.engine = engine

@@ -1,3 +1,4 @@
+# Staff report map route that applies shared report scope and submission-date filters.
 from datetime import UTC, datetime
 from typing import Annotated
 

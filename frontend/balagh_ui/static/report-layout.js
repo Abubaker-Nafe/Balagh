@@ -1,3 +1,4 @@
+// Reposition the same primary action controls next to the summary on narrow screens and in the side column on wider screens.
 const actions = document.querySelector("#report-primary-actions");
 const summary = document.querySelector("#report-details");
 const sidebar = document.querySelector("#report-action-column");

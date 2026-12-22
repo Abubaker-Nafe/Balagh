@@ -1,3 +1,4 @@
+# Verify that municipal AI feature switches are Admin-only, validated, scoped and audited.
 import pytest
 from pydantic import SecretStr
 from sqlalchemy import select

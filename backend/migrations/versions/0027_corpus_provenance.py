@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Link reviewed corpus passages to existing knowledge versions, with separate source and provenance records.
     op.create_table(
         "knowledge_corpus_documents",
         sa.Column("municipality_id", sa.String(32), primary_key=True),

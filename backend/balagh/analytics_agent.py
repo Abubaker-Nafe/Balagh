@@ -1,3 +1,4 @@
+# The deterministic Analytics Agent validates a staff question, chooses a reporting tool, executes it and records the decision.
 import re
 from datetime import datetime
 from hashlib import sha256
@@ -37,6 +38,7 @@ class AnalyticsScope(TypedDict):
     status: str | None
 
 
+# Defines the table shape returned to the staff UI; validation keeps columns and rows consistent.
 class AnalyticsAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False, revalidate_instances="always")
 
@@ -73,6 +75,7 @@ class AnalyticsOutcome(BaseModel):
         return self
 
 
+# Resolve tool, time and category scope, run the bounded query, then package a structured result or safe abstention.
 def evaluate_analytics(
     reader: AnalyticsReader | None,
     reviewer: StaffUser,
@@ -133,6 +136,7 @@ def denied_analytics(error: HTTPException) -> AnalyticsOutcome:
     return AnalyticsOutcome(status="denied", message=str(error.detail))
 
 
+# Record the selected tool and safe aggregate outcome for accountability.
 def audit_analytics(
     session: Session,
     municipality_id: str,

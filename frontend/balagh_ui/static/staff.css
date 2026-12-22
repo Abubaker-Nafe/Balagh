@@ -1,3 +1,4 @@
+/* Shared municipal dashboard design tokens, navigation, report cards, forms, tables and responsive layout. */
 :root {
   color-scheme: light;
   font-family: "Segoe UI", system-ui, Arial, sans-serif;
@@ -329,6 +330,7 @@ button { cursor: pointer; }
 .queue-filters { display: flex; align-items: start; flex-wrap: wrap; gap: .55rem 1rem; margin-bottom: .85rem; }
 .queue-filters:empty { display: none; }
 .queue-filters .category-filter { margin-bottom: 0; }
+/* Compact category layout adapts to sparse and populated queues. */
 .report-queue-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); align-items: start; gap: .85rem; }
 .report-queue-grid[data-packed] { grid-auto-rows: 4px; row-gap: 0; grid-auto-flow: row dense; }
 .report-queue-grid[data-packed] > .category-card { grid-row-end: span var(--report-card-span, 1); }
@@ -384,6 +386,7 @@ button { cursor: pointer; }
   justify-content: space-between;
   gap: .45rem .8rem;
 }
+/* Group key report metadata for quick scanning on cards. */
 .queue-report-fields {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -520,6 +523,7 @@ button { cursor: pointer; }
 .workload-table tbody tr:nth-child(even) { background: #f8faf7; }
 .workload-table tbody tr:hover { background: #eff5ef; }
 .workload-table tbody tr:last-child > * { border-bottom: 0; }
+/* Keep event date and time distinguishable in the audit table. */
 .audit-time { display: flex; flex-direction: column; white-space: nowrap; }
 .audit-time span:last-child { color: var(--muted); font-size: .88rem; }
 .audit-transition { display: block; margin-top: .3rem; color: var(--muted); font-size: .9rem; }
@@ -593,6 +597,7 @@ button { cursor: pointer; }
   gap: 1rem;
 }
 .report-main, .report-sidebar, .report-primary-actions { display: grid; min-width: 0; align-content: start; gap: 1rem; }
+/* Avoid reserving a sidebar when the current role has no visible actions. */
 .report-layout > .report-sidebar:empty { display: none; }
 .report-layout:not(:has(> .report-sidebar > *)) { grid-template-columns: minmax(0, 1fr); }
 .report-facts {

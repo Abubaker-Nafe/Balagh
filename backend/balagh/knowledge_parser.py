@@ -1,3 +1,4 @@
+# Parse uploaded Markdown, text or PDF into safe string sections while enforcing file and extraction limits.
 import json
 import logging
 import re
@@ -31,6 +32,7 @@ def clean_text(content: str) -> str:
     return "".join(char for char in content if unicodedata.category(char) != "Cf").strip()
 
 
+# Retain Markdown headings as section metadata and collect text for each section.
 def text_sections(content: str, file_type: str) -> list[SourceSection]:
     if file_type == "txt":
         return [SourceSection(section="Text", content=content)]
@@ -49,6 +51,7 @@ def text_sections(content: str, file_type: str) -> list[SourceSection]:
     return sections
 
 
+# Decode UTF-8 or extract PDF pages, with size, encryption and format checks.
 def read_sections(data: bytes, file_type: str) -> list[SourceSection]:
     if not data or len(data) > MAX_FILE_BYTES:
         raise DocumentRejected("Upload a nonempty file of at most 5 MiB.")

@@ -1,3 +1,4 @@
+# Track Worker check-ins and compute stale heartbeats, queued work and overdue-job age for Admin monitoring.
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -28,6 +29,7 @@ class QueueHealth:
     oldest_overdue_seconds: int | None
 
 
+# Measure the current backlog and heartbeat freshness using the configured queue scope.
 def queue_health(session: Session, municipality_id: str, *, knowledge_enabled: bool) -> QueueHealth:
     now = func.statement_timestamp()
     check_in = select(WorkerCheckIn.checked_in_at).where(WorkerCheckIn.name == WORKER_NAME).scalar_subquery()

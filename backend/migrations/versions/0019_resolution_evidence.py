@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Store each resolution photo against its resolution event and preserve the evidence history.
     op.add_column("report_categories", sa.Column(
         "resolution_evidence_required", sa.Boolean(), nullable=False, server_default=sa.false(),
     ))

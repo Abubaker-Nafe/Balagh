@@ -1,3 +1,4 @@
+# Verify reviewed corpus sync, local hybrid retrieval, source scope, cited Telegram FAQ replies and durable recovery.
 import json
 import re
 from datetime import UTC, date, datetime, timedelta
@@ -10,7 +11,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from balagh.groq import GroqClient
-from balagh.jenin_answers import ANSWER_FIELD, ANSWER_MODEL, LOOKUP_FIELD, JeninAnswers
+from balagh.jenin_answers import (
+    ANSWER_FIELD,
+    ANSWER_MODEL,
+    EXCERPT_VERSION,
+    LOOKUP_FIELD,
+    JeninAnswers,
+)
 from balagh.jenin_corpus import Section, passage_chunks, read_document
 from balagh.jenin_embeddings import E5_LIMIT, E5_VERSION
 from balagh.jenin_ingestion import synchronize_corpus
@@ -56,6 +63,7 @@ QUESTIONS = (
 )
 
 
+# Deterministic token/count vectors isolate retrieval logic from live model availability.
 class FixtureE5:
     def __init__(self):
         self.calls = []
@@ -285,6 +293,83 @@ def test_staff_search_opens_reviewed_jenin_sources_and_enforces_scope(client, se
     other_scope = search_for("المكتب").text
     assert public_url not in other_scope
     assert "Telegram Q&amp;A uses the public Knowledge Base for Other municipality" in other_scope
+
+
+# Reproduce the live heading-only citation bug and ensure legacy queued selections are re-evaluated.
+def test_telegram_faq_cites_answer_body_instead_of_question_heading(client, chat, sessions, corpus):
+    seed_staff(sessions, role="admin", municipality="jenin")
+    sign_in(client)
+    questions = {
+        "كيف بعرف وين وصل بلاغي؟": "أرسل /start ثم اختر «بلاغاتي» من القائمة الرئيسية.",
+        "شو أعمل إذا رابط فتح الموقع انتهت صلاحيته؟": "اختر «فتح الموقع» للحصول على رابط جديد صالح مرة واحدة.",
+    }
+    heading_only = "كيف أطلب خدمة غير موثقة؟"
+    document = "\n\n".join(f"## {question}\n\nس: {question}\nج: {answer}"
+                           for question, answer in questions.items())
+    document += f"\n\n## {heading_only}\n\nس: {heading_only}"
+    public = upload(client, title="متابعة البلاغات", file=("faq.md", document.encode(), "text/markdown"))
+    embeddings = FixtureKnowledgeEmbeddings()
+    finish_indexing(sessions, embeddings)
+    assert change(client, public, "activate", confirmed=True).status_code == 303
+    calls = []
+
+    def groq(request):
+        body = json.loads(json.loads(request.content)["messages"][1]["content"])
+        question = body["question"]
+        calls.append(question)
+        pairs = [(source, i, excerpt) for source in body["sources"]
+                 for i, excerpt in enumerate(source["excerpts"])]
+        assert all(not excerpt.startswith("##") and "ج:" in excerpt for _, _, excerpt in pairs)
+        wanted = questions.get(question)
+        if wanted:
+            source, index, _ = next((source, i, excerpt) for source, i, excerpt in pairs if wanted in excerpt)
+            assert index == 0  # The originally selected heading occupied this index.
+            selection = {"status": "answered", "citations": [{"chunk_id": source["chunk_id"], "excerpt": index}]}
+        else:
+            assert all(heading_only not in excerpt for _, _, excerpt in pairs)
+            selection = {"status": "abstained", "citations": []}
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "stop", "message": {"content": json.dumps(selection)},
+        }]})
+
+    class FailedDelivery(FakeTelegram):
+        def send_message(self, payload):
+            assert next(iter(questions.values())) in payload["text"]
+            raise TelegramError("Fixture send failed")
+
+    sender = FakeTelegram()
+    links = WebsiteLinks("https://balagh.example.test", b"fixture-key", timedelta(minutes=5))
+    with httpx.Client(transport=httpx.MockTransport(groq)) as http:
+        worker = JeninAnswers("jenin", FixtureE5(), GroqClient("fixture-token", http),
+                              corpus / "config" / "00_system_prompt.md")
+
+        def deliver(receiver=sender):
+            assert deliver_next(sessions, receiver, jenin_answers=worker, knowledge_embeddings=embeddings,
+                                website_links=links)
+
+        first = next(iter(questions))
+        assert chat.post(chat.message(text=f"/ask {first}")).status_code == 200
+        deliver(FailedDelivery())
+        with sessions.begin() as session:
+            job = session.scalars(select(TelegramJob).where(TelegramJob.payload["knowledge_question"].astext == first)).one()
+            saved = dict(job.payload[ANSWER_FIELD])
+            assert saved.pop("excerpt_version") == EXCERPT_VERSION
+            job.payload = {**job.payload, ANSWER_FIELD: saved}
+            job.run_at = datetime.now(UTC) - timedelta(seconds=1)
+        deliver()
+        assert calls == [first, first]  # Legacy paragraph positions must be reselected.
+        for question, answer in questions.items():
+            if question != first:
+                assert chat.post(chat.message(text=f"/ask {question}")).status_code == 200
+                deliver()
+            message = sender.deliveries[-1]["text"]
+            assert f"<blockquote>{answer}</blockquote>" in message
+            assert "<blockquote>##" not in message and "<blockquote>س:" not in message
+            assert 'href="https://balagh.example.test/knowledge/sources/' in message
+            assert "متابعة البلاغات · v1" in message
+        assert chat.post(chat.message(text=f"/ask {heading_only}")).status_code == 200
+        deliver()
+        assert sender.deliveries[-1]["text"] == NO_PUBLIC_SOURCE
 
 
 def test_telegram_answers_from_approved_uploads_and_scoped_corpus(client, chat, sessions, corpus, settings):

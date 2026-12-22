@@ -1,3 +1,4 @@
+# Alembic entry point shares the application's model metadata and supports both runtime and disposable-test connections.
 from alembic import context
 from sqlalchemy import Connection, make_url
 
@@ -8,6 +9,7 @@ from balagh.knowledge_database import KNOWLEDGE_SEARCH_PATH
 from balagh.models import Base
 
 
+# Run schema revisions within Alembic's transaction using the correct PostgreSQL search path.
 def migrate(connection: Connection) -> None:
     context.configure(connection=connection, target_metadata=Base.metadata)
     with context.begin_transaction():

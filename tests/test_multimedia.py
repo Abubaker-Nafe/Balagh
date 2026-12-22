@@ -1,3 +1,4 @@
+# Exercise voice editing/fallback, image validation, media-job retries and separate evidence provenance.
 import json
 from datetime import UTC, datetime, timedelta
 from io import BytesIO

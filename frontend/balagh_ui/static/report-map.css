@@ -1,3 +1,4 @@
+/* Shared Leaflet map container, pin display and responsive map sizing. */
 .report-map {
   min-height: 24rem;
   height: min(62vh, 38rem);

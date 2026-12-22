@@ -1,3 +1,4 @@
+/* Responsive side-chat layout, accessible conversation bubbles, source links and message composer. */
 .has-policy-assistant { padding-bottom: 6rem; }
 
 .policy-assistant-launch {
@@ -125,6 +126,7 @@ html:has(.policy-assistant[open]) { overflow: hidden; }
 .policy-assistant-notice p { color: var(--muted); margin-top: .25rem; }
 .policy-assistant-reply .policy-retry { margin-top: .75rem; }
 
+/* Keep the composer usable beneath the scrollable conversation. */
 .policy-composer {
   min-width: 0;
   padding: .85rem 1.2rem max(1rem, env(safe-area-inset-bottom));
@@ -147,6 +149,7 @@ html:has(.policy-assistant[open]) { overflow: hidden; }
 }
 .policy-composer .policy-send { flex: none; align-self: end; margin: 0; }
 
+/* Expand the dialog to the mobile viewport. */
 @media (max-width: 43rem) {
   .policy-assistant { width: 100vw; border: 0; }
   .policy-assistant-header { padding-top: max(1rem, env(safe-area-inset-top)); }

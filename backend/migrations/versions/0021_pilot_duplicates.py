@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Support written-location similarity alongside geographic distance and store confirmed report relationships.
     op.alter_column("duplicate_candidates", "distance_meters", nullable=True)
     op.add_column("duplicate_candidates", sa.Column("location_similarity", sa.Float()))
     op.create_check_constraint(

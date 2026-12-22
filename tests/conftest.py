@@ -1,3 +1,4 @@
+# Shared pytest fixtures isolate each case in a disposable PostgreSQL schema and simulate Telegram updates without live services.
 import os
 from dataclasses import dataclass
 from itertools import count
@@ -20,6 +21,7 @@ CHAT_ID = 5_123_456_789
 WEBHOOK_SECRET = "phase-one-test-webhook"
 
 
+# Reject non-loopback test database URLs and create a unique schema for this test.
 @pytest.fixture
 def database_engine():
     database_url = os.environ.get("TEST_DATABASE_URL")
@@ -47,6 +49,7 @@ def database_engine():
         admin_engine.dispose()
 
 
+# Apply the actual Alembic revisions before returning test database sessions.
 @pytest.fixture
 def sessions(database_engine):
     with database_engine.connect() as connection:
@@ -56,6 +59,7 @@ def sessions(database_engine):
     return sessionmaker(database_engine)
 
 
+# Use fixture credentials and explicit disabled live integrations for the test app.
 @pytest.fixture
 def settings(sessions):
     return Settings(
@@ -79,6 +83,7 @@ def client(settings):
         yield test_client
 
 
+# Build realistic private-chat messages and callback updates for the application webhook.
 @dataclass
 class DemoChat:
     client: TestClient

@@ -1,3 +1,4 @@
+# Single-use, short-lived citizen website grants and authenticated sessions bound to Telegram identity.
 from base64 import urlsafe_b64encode
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -21,10 +22,12 @@ from balagh.models import (
 CITIZEN_COOKIE = "__Host-balagh_citizen"
 
 
+# Store hashes of opaque login/session tokens rather than the raw credentials.
 def token_hash(token: str) -> str:
     return sha256(token.encode()).hexdigest()
 
 
+# Resolve a nonexpired, authorized citizen web session from its token.
 def find_citizen_session(session: Session, credential: str, now: datetime) -> CitizenWebSession | None:
     if len(credential) != 43:
         return None
@@ -40,6 +43,7 @@ def find_citizen_session(session: Session, credential: str, now: datetime) -> Ci
     )
 
 
+# Issue, exchange and validate secure browser entry links without exposing other citizens' report access.
 @dataclass(frozen=True)
 class WebsiteLinks:
     origin: str

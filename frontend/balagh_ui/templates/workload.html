@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+{# Management workload, review/resolution compliance, operational metrics and filtered export links. #}{% extends "base.html" %}
 {% block title %}Workload · Balagh{% endblock %}
 {% macro hours(value) -%}
 {{ "%.1f h"|format(value) if value is not none else "No measured time" }}

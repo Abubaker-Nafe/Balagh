@@ -1,3 +1,4 @@
+# Shared durable-job contracts and enqueue helpers used by intake, workflow routes and the Worker.
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,6 +19,7 @@ class Claim:
     payload: dict[str, Any]
 
 
+# Resolve the database row only when its lease still matches the executing worker's claim.
 def claimed_job(session: Session, claim: Claim) -> TelegramJob | None:
     return session.scalar(
         select(TelegramJob)
@@ -39,6 +41,7 @@ class JobError(Exception):
         self.retry_after = retry_after
 
 
+# Store a Telegram delivery request with its event key and optional report reference.
 def queue_message(
     session: Session,
     chat_id: int,
@@ -54,6 +57,7 @@ def queue_message(
     session.add(TelegramJob(event_key=event_key, report_id=report_id, payload=payload))
 
 
+# Schedule the report's advisory AI analysis through the durable queue.
 def queue_triage(session: Session, report_id: int, *, payload: dict | None = None) -> None:
     session.add(
         TelegramJob(

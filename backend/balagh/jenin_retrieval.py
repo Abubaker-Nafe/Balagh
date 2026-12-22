@@ -1,3 +1,4 @@
+# Scoped hybrid retrieval for the reviewed E5 corpus, using eligibility filters and fused lexical/vector ranking.
 from dataclasses import dataclass
 from datetime import date
 from math import hypot, isclose
@@ -42,6 +43,7 @@ class JeninSource:
     source_kind: Literal["reviewed_corpus", "admin_upload"] = "reviewed_corpus"
 
 
+# Restrict candidate chunks to the active municipality, allowed audience, review status and dates before ranking.
 def eligible_sources(municipality: str, today: date, *, reviewer: StaffUser | None = None):
     access = and_(KnowledgeVersion.access_scope == "public", CorpusChunk.audience == "citizen")
     if reviewer is not None:
@@ -110,6 +112,7 @@ def eligible_sources(municipality: str, today: date, *, reviewer: StaffUser | No
     )
 
 
+# Resolve requested chunk IDs into source text and citation metadata using current access rules.
 def load_sources(session: Session, municipality: str, today: date, ids: list[int]) -> list[JeninSource]:
     if not ids:
         return []
@@ -120,6 +123,7 @@ def load_sources(session: Session, municipality: str, today: date, ids: list[int
     return [rows[chunk_id] for chunk_id in ids if chunk_id in rows]
 
 
+# Encode the question with the local E5 query convention and validate the resulting vector.
 def query_vector(provider: JeninEmbeddings, question: str) -> list[float]:
     vectors = provider.encode("query", [question])
     if len(vectors) != 1 or len(vectors[0]) != 384 or not isclose(hypot(*vectors[0]), 1.0, abs_tol=1e-5):
@@ -127,6 +131,7 @@ def query_vector(provider: JeninEmbeddings, question: str) -> list[float]:
     return vectors[0]
 
 
+# Combine lexical and optional semantic rankings while applying source eligibility.
 def rank_sources(
     session: Session, municipality: str, today: date, question: str, vector: list[float] | None,
     *, reviewer: StaffUser | None = None,
@@ -170,6 +175,7 @@ def rank_sources(
     return sorted(ranks, key=lambda chunk_id: (-ranks[chunk_id], chunk_id))[:CONTEXT_TOP]
 
 
+# Recognize personal report-status requests and direct them to the authenticated tracking flow.
 def is_tracking_question(question: str) -> bool:
     value = search_text(question).replace("ة", "ه")
     return any(marker in value for marker in (

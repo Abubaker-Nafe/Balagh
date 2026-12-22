@@ -29,6 +29,7 @@ dependencies = [
     "uvicorn>=0.34,<1",
 ]
 
+# The API uses the core requirements; local model runtimes and tests are optional extras.
 [project.optional-dependencies]
 test = ["pytest>=8.3,<10"]
 embeddings = ["fastembed>=0.9,<1"]
@@ -39,6 +40,7 @@ where = ["backend", "frontend"]
 include = ["balagh", "balagh.*", "balagh_ui"]
 namespaces = false
 
+# Package the Jinja pages, styles, scripts and bundled Leaflet assets with the API.
 [tool.setuptools.package-data]
 balagh_ui = ["templates/*.html", "static/*.css", "static/*.js", "static/*.webp", "static/vendor/leaflet/*", "static/vendor/leaflet/images/*"]
 

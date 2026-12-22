@@ -1,3 +1,4 @@
+# Prove department and employee visibility, scoped media/actions, and municipal account management.
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select

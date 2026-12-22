@@ -1,3 +1,4 @@
+# Administrator form and audit route for municipal AI feature switches.
 from typing import Annotated
 
 from fastapi import APIRouter, Form, Request

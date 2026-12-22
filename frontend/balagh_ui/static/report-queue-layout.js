@@ -1,3 +1,4 @@
+// Measure rendered category-card heights and pack the grid efficiently as screen or card sizes change.
 const queue = document.querySelector(".report-queue-grid");
 const cards = [...queue.querySelectorAll(":scope > .category-card")];
 

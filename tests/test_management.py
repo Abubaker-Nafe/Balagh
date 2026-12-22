@@ -1,3 +1,4 @@
+# Check filtered management counts, timing/compliance measures, maps, CSV/PDF exports and audit scope.
 import csv
 import json
 import re

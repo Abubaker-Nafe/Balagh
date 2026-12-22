@@ -11,6 +11,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Store scoped administration changes in their own audit table, separate from report events.
     op.create_table(
         "municipal_audit",
         sa.Column("id", sa.BigInteger(), primary_key=True),

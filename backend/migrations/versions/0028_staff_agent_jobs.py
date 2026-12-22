@@ -9,6 +9,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Extend the existing queue kind constraint to accept durable staff policy, analytics and synchronization jobs.
     op.drop_constraint("telegram_job_kind", "telegram_jobs", type_="check")
     op.create_check_constraint(
         "telegram_job_kind", "telegram_jobs",

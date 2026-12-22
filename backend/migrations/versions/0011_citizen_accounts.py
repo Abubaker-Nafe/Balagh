@@ -10,6 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Create citizen identities from existing positive Telegram chat IDs to retain earlier report ownership data.
     op.create_table(
         "citizen_accounts",
         sa.Column(

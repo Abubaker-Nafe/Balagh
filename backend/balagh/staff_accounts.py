@@ -1,3 +1,4 @@
+# Admin routes for municipal departments, category mappings, accounts and citizen access management.
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
@@ -50,6 +51,7 @@ class CategoryForm(BaseModel):
     resolution_evidence_required: bool = False
 
 
+# Require Administrator permission and CSRF validation for municipal configuration changes.
 def admin_change(
     request: Request, session: DatabaseSession, reviewer: Reviewer, csrf_token: str
 ):
@@ -176,6 +178,7 @@ def categories(request: Request, session: DatabaseSession, reviewer: PageReviewe
     )
 
 
+# Validate targets and department mapping, preserve stable category identity and audit changes.
 @router.post("/categories")
 def save_category(
     request: Request, session: DatabaseSession, reviewer: Reviewer,
@@ -255,6 +258,7 @@ def accounts(request: Request, session: DatabaseSession, reviewer: PageReviewer)
     )
 
 
+# Create a scoped staff account with role, department and hashed password.
 @router.post("/accounts")
 def create_staff(
     request: Request,
@@ -302,6 +306,7 @@ def create_staff(
     return RedirectResponse("/staff/accounts", status_code=303)
 
 
+# Update an eligible account and revoke access when its authority changes.
 @router.post("/accounts/{staff_id}")
 def change_staff(
     request: Request,
@@ -363,6 +368,7 @@ def citizens(request: Request, session: DatabaseSession, reviewer: PageReviewer)
     )
 
 
+# Apply the authorized block/unblock operation and record its municipal audit.
 @router.post("/citizens/{user_id}/access")
 def change_citizen_access(
     request: Request,

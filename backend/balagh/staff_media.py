@@ -1,3 +1,4 @@
+# Issue and validate short-lived private evidence URLs tied to the authorized staff session.
 from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request, Response
@@ -6,6 +7,7 @@ from itsdangerous import BadSignature
 MEDIA_LINK_LIFETIME = 120
 
 
+# Build an expiring signature for a specific staff session and media path.
 def signed_media_path(
     request: Request, path: str, staff_id: int, report_id: int, attachment: str
 ) -> str:
@@ -13,6 +15,7 @@ def signed_media_path(
     return f"{path}?{urlencode({'signature': signature})}"
 
 
+# Reject expired or mismatched photo access signatures before returning evidence.
 def require_media_signature(
     request: Request, signature: str, staff_id: int, report_id: int, attachment: str
 ) -> None:
