@@ -1,21 +1,26 @@
 # Override only the database target and startup dependencies for the Supabase pilot.
 services:
+  # Keep local PostgreSQL disabled unless explicitly enabled.
   db:
     profiles: ["local-db"]
 
   # The migration profile is invoked explicitly for approved hosted schema changes.
   migrate:
     profiles: ["migration"]
+    # Remove inherited startup dependencies.
     depends_on: !reset {}
     command: ["sh", "-c", "python -m balagh prepare-supabase && alembic upgrade head && python -m balagh seed-reviewer"]
+    # Shared hosted database connection and schema; URL is required.
     environment: &supabase
       DATABASE_URL: ${SUPABASE_DATABASE_URL:?Set SUPABASE_DATABASE_URL in .env}
       DATABASE_SCHEMA: balagh
 
+  # Connect the API to Supabase without running migrations on startup.
   api:
     depends_on: !reset {}
     environment: *supabase
 
+  # Connect the background worker to the same hosted database.
   worker:
     depends_on: !reset {}
     environment: *supabase

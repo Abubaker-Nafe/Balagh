@@ -7,16 +7,19 @@ x-balagh: &balagh
   env_file: .env
 
 services:
+  # Local PostgreSQL with pgvector for embedding similarity searches.
   db:
     image: pgvector/pgvector:pg17
     environment:
       POSTGRES_USER: balagh
       POSTGRES_DB: balagh
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    # Publish the service on localhost only.
     ports:
       - "127.0.0.1:${BALAGH_DB_PORT:-55432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    # Check whether the service is ready.
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "balagh", "-d", "balagh"]
       interval: 2s
@@ -31,6 +34,7 @@ services:
       db:
         condition: service_healthy
 
+  # Run the backend after database migrations succeed.
   api:
     <<: *balagh
     environment:
@@ -57,12 +61,14 @@ services:
         BALAGH_BUILD_EMBEDDINGS: ${BALAGH_BUILD_EMBEDDINGS:-false}
     command: ["python", "-m", "balagh.worker"]
     volumes:
+      # Persist E5 model files and mount the knowledge base read-only.
       - jenin_model_cache:/opt/balagh/e5
       - ./knowledge_base/jenin:/app/knowledge_base/jenin:ro
     depends_on:
       migrate:
         condition: service_completed_successfully
 
+  # Optional Cloudflare tunnel for public access to the local API.
   tunnel:
     profiles: ["tunnel"]
     image: cloudflare/cloudflared:latest
@@ -71,6 +77,7 @@ services:
       api:
         condition: service_healthy
 
+# Persistent database and model storage.
 volumes:
   postgres_data:
   jenin_model_cache:

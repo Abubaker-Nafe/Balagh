@@ -14,6 +14,10 @@
   </div>
 </header>
 
+{% if workflow_conflict %}
+<p class="review-note" role="alert">The report has changed or this action is no longer available. Review the current status and choose an available action.</p>
+{% endif %}
+
 <nav class="report-nav report-section-nav" aria-label="Report sections">
   <a href="#report-details">Report</a>
   <a href="#status">Status</a>
@@ -112,16 +116,17 @@
       <p><strong>Citizen requested reopening</strong></p>
       <p dir="auto">{{ reopen_request.reason }}</p>
       {% endif %}
+      {% if workflow_options %}<div data-report-workflow>{% endif %}
       {% if 'review' in workflow_options %}
       <form class="start-review-form" action="/staff/reports/{{ report.id }}/workflow" method="post">
         {{ review_fields(report.version, request.session.csrf_token) }}
         <input type="hidden" name="status_version" value="{{ report.status_version }}">
-        <button class="primary-button" type="submit" name="action" value="review">Start review</button>
+        <input type="hidden" name="action" value="review">
+        <button class="primary-button" type="submit">Start review</button>
       </form>
       {% endif %}
       {% set actions = workflow_options | reject('equalto', 'review') | list %}
       {% if actions %}
-      <div data-report-workflow>
         {% if actions|length > 1 %}
         <div class="form-field" data-workflow-picker hidden>
           <label for="workflow-action">Report action</label>
@@ -170,9 +175,8 @@
           </form>
           {% endfor %}
         </div>
-      </div>
-      {% if actions|length > 1 %}<script type="module" src="/static/report-workflow.js"></script>{% endif %}
       {% endif %}
+      {% if workflow_options %}</div><script type="module" src="/static/report-workflow.js?v=2"></script>{% endif %}
       {% if work_messages or can_ask_work_question %}
       <div class="review-controls">
         <h3>Work questions</h3>

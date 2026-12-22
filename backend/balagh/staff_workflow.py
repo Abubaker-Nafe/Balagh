@@ -234,6 +234,13 @@ def change_report_status(
     )
 
 
+# A bookmarked or refreshed action URL should return to the authorized report.
+@router.get("/reports/{report_id}/workflow")
+def workflow_page(request: Request, session: DatabaseSession, reviewer: PageReviewer, report_id: int):
+    report = scoped_report(session, reviewer, report_id)
+    return RedirectResponse(request.url_for("report_detail", report_id=report.id).path, status_code=303)
+
+
 # Validate the selected workflow transition, version, required reason and evidence before recording it.
 @router.post("/reports/{report_id}/workflow")
 def change_pilot_status(
@@ -265,6 +272,11 @@ def change_pilot_status(
             closure_correctable=action == "reopen_closed" and can_correct_closure(session, report),
         )
     ):
+        # Browser forms return to the freshly loaded report with a one-time warning.
+        # Programmatic clients keep the conflict response for optimistic concurrency.
+        if "text/html" in request.headers.get("accept", "").lower():
+            request.session["workflow_conflict_report"] = report.id
+            return RedirectResponse(request.url_for("report_detail", report_id=report.id).path, status_code=303)
         raise HTTPException(status_code=409, detail="This action is unavailable. Refresh the report.")
     reason = reason.strip()
     if rule.reason_label and (not reason or "\x00" in reason):

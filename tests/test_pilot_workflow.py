@@ -790,6 +790,43 @@ def workflow(client, report, action, *, version=None, files=None, **fields):
     )
 
 
+def test_browser_workflow_conflict_returns_to_report_and_accepts_once(client, chat, sessions):
+    seed_staff(sessions, role="admin")
+    sign_in(client)
+    chat.submit("roads")
+    assert workflow(client, current_report(sessions), "review").status_code == 303
+    report = current_report(sessions)
+    path = f"/staff/reports/{report.id}"
+    with sessions() as session:
+        department_id = session.scalar(select(Department.id).where(Department.code == "roads"))
+    data = {
+        "csrf_token": csrf(client.get(path)), "action": "accept", "department_id": department_id,
+        "version": report.version, "status_version": report.status_version,
+    }
+    browser = {"Accept": "text/html,application/xhtml+xml"}
+    stale = client.post(f"{path}/workflow", data={**data, "version": report.version + 1},
+                        headers=browser, follow_redirects=False)
+    assert stale.status_code == 303 and stale.headers["location"] == path
+    assert current_report(sessions).status == "under_review"
+    assert "The report has changed" in client.get(path).text
+    assert "The report has changed" not in client.get(path).text
+
+    accepted = client.post(f"{path}/workflow", data=data, headers=browser, follow_redirects=False)
+    assert accepted.status_code == 303 and accepted.headers["location"] == path
+    repeated = client.post(f"{path}/workflow", data=data, headers=browser, follow_redirects=False)
+    assert repeated.status_code == 303 and repeated.headers["location"] == path
+    assert "The report has changed" in client.get(path).text
+    assert current_report(sessions).status == "accepted"
+    assert client.post(f"{path}/workflow", data=data).status_code == 409
+    restored = client.get(f"{path}/workflow", follow_redirects=False)
+    assert restored.status_code == 303 and restored.headers["location"] == path
+    with sessions() as session:
+        events = session.scalars(select(ReportEvent).where(
+            ReportEvent.report_id == report.id, ReportEvent.new_status == "accepted",
+        )).all()
+        assert len(events) == 1
+
+
 def test_head_queue_entry_starts_only_current_eligible_reports_once(client, chat, sessions):
     seed_staff(sessions, role="admin")
     sign_in(client)
@@ -925,7 +962,8 @@ def test_information_reply_is_scoped_to_citizen_and_request_and_resumes_clock(
     initial = current_report(sessions)
     detail_path = f"/staff/reports/{initial.id}"
     page = client.get(detail_path)
-    assert 'name="action" value="review">Start review</button>' in page.text
+    assert 'type="hidden" name="action" value="review"' in page.text
+    assert '>Start review</button>' in page.text
     assert '<option value="review">' not in page.text
     assert (
         workflow(

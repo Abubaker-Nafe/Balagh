@@ -547,12 +547,16 @@ def report_detail(
             signed_media_path(request, path, reviewer.id, report.id, f"photo:{photo.position}")
             if report.pilot_workflow else path
         )
+    workflow_conflict = request.session.get("workflow_conflict_report") == report.id
+    if workflow_conflict:
+        request.session.pop("workflow_conflict_report")
     return templates.TemplateResponse(
         request,
         "report.html",
         {
             "reviewer": reviewer,
             "report": report,
+            "workflow_conflict": workflow_conflict,
             "input_provenance": report_input_provenance(session, report),
             "category_name": category_entry.name if category_entry else report.category.capitalize(),
             "submitted_category": submitted_category,

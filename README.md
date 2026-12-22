@@ -12,7 +12,7 @@ The pilot addresses municipal services in Jenin, Palestine, with an Arabic-first
 
 ## Try Balagh
 
-- Open the [local public portal](http://127.0.0.1:8000/) to choose staff sign-in or launch the citizen Telegram bot. The homepage supports Arabic and English.
+- Open the [deployed public portal](https://balagh-kh1c.onrender.com/) or [local public portal](http://127.0.0.1:8000/) to choose staff sign-in or launch the citizen Telegram bot. The homepage supports Arabic and English.
 - Open the [Telegram bot — @balagh_bot_bot](https://t.me/balagh_bot_bot) and send `/start` in a private chat to submit or track a report, or ask about approved municipal information.
 - Sign in to the [staff dashboard](https://balagh-kh1c.onrender.com/staff) with an authorized staff account.
 - The [API health endpoint](https://balagh-kh1c.onrender.com/health) returns HTTP 200 when the API can reach PostgreSQL.
@@ -149,7 +149,7 @@ $env:BALAGH_PROFILE_ANALYTICS = '1'
 & .\.venv\Scripts\python.exe -B tests/run_disposable.py -rs
 ```
 
-The latest RAG correction passed **228 automated tests with zero failures or skips** on disposable PostgreSQL (2026-12-22). Fixture runs use synthetic data and provider responses. The [pre-deployment verification guide](docs/PRE_DEPLOYMENT_VERIFICATION.md) covers individual functional checks, and the [progress log](docs/PROGRESS.md#2026-12-22-p14-faq-answer-rendering-correction-fr-3-fr-58) records automated and live evidence separately. The fresh Telegram retest of the corrected FAQ answer text remains pending.
+The latest workflow correction passed **231 automated tests with zero failures or skips** on disposable PostgreSQL (2026-12-22), including capacity and Analytics profiling. Fixture runs use synthetic data and provider responses. The [pre-deployment verification guide](docs/PRE_DEPLOYMENT_VERIFICATION.md) covers individual functional checks, and the [progress log](docs/PROGRESS.md#2026-12-22-staff-workflow-conflict-recovery-fr-19-fr-20) records automated and live evidence separately. The fresh Telegram retest of the corrected FAQ answer text remains pending.
 
 <a id="unified-local-instance"></a>
 
